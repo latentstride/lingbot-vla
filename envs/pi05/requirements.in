@@ -1,0 +1,2 @@
+# Phase 2 input. Use the upstream uv lock and pinned submodules for installation.
+openpi @ git+https://github.com/Physical-Intelligence/openpi.git@215abfb217dbac7d5f1273282331b9b1866c0479

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "infer_response",
+  "description": "JSON projection of MessagePack v1. The data fields carry base64 here and raw binary on the wire.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "episode_id",
+    "request_id",
+    "model_id",
+    "ckpt_rev",
+    "dtype",
+    "request_seq",
+    "obs_step",
+    "chunk_start_step",
+    "chunk_len",
+    "action_chunk",
+    "inference_time_ms",
+    "preprocessing_ms",
+    "postprocessing_ms",
+    "server_queue_ms",
+    "action_space",
+    "rtc_chunk"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "episode_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ckpt_rev": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dtype": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "obs_step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "chunk_start_step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "chunk_len": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "action_chunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dtype",
+        "shape",
+        "data"
+      ],
+      "properties": {
+        "dtype": {
+          "const": "f32-le"
+        },
+        "shape": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            {
+              "const": 7
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64"
+        }
+      }
+    },
+    "inference_time_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "preprocessing_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "postprocessing_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "server_queue_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "action_space": {
+      "const": "libero_osc_delta7_v1"
+    },
+    "rtc_chunk": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "actions",
+            "action_space_id"
+          ],
+          "properties": {
+            "actions": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "dtype",
+                "shape",
+                "data"
+              ],
+              "properties": {
+                "dtype": {
+                  "const": "f32-le"
+                },
+                "shape": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "data": {
+                  "type": "string",
+                  "contentEncoding": "base64"
+                }
+              }
+            },
+            "action_space_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

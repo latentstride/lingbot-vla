@@ -1,0 +1,16 @@
+model_id: lingbot-vla-4b-vladrop-libero
+status: conditional_phase2_candidate
+provenance: "Community LIBERO post-training of the official robbyant/lingbot-vla-4b base"
+base_checkpoint: robbyant/lingbot-vla-4b
+source: https://github.com/s1ghhh/VLADrop
+code_rev: 782d3e567c74fa90492588c1ad49351bde61cb7a
+checkpoint: s1ghhh/VLADrop_LingbotVLA_LIBERO_Baseline
+ckpt_rev: 8ca0504246acacd250ed5dcf1f6bab407505e6d2
+processor: Qwen/Qwen2.5-VL-3B-Instruct
+processor_rev: 66285546d2b821cf421d4f5eb2576359d3770cd3
+norm_stats: assets/norm_stats/libero.json
+norm_type: bounds_99_woclip
+dtype: bfloat16
+chunk_len: 50
+rtc_dim: 75
+phase2_gates: [export_config, license, strict_load, two_cameras, stats_slices, finite_50x7, closed_loop_smoke]

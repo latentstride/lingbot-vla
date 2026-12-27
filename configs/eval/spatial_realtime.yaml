@@ -1,0 +1,13 @@
+suite: libero_spatial
+task_order_index: 0
+task_ids: [0, 2, 4, 6, 8]
+init_states: [0, 1, 2]
+minimum_states: 3
+seed: 7
+control_hz: 20
+warmup_steps: 10
+max_steps: 220
+replan_steps: 5
+modes: [sync_chunk, async_te, rtc_guided]
+delays_ms: [0, 100, 200, 300]
+smoke: false

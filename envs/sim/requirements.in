@@ -1,0 +1,5 @@
+# Phase 1 input, resolve and smoke on Colab Linux before locking.
+libero @ git+https://github.com/Lifelong-Robot-Learning/LIBERO.git@8f1084e3132a39270c3a13ebe37270a43ece2a01
+robosuite==1.4.1
+mujoco
+imageio[ffmpeg]

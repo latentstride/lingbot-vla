@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68,<76"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lingbot-benchmark"
+version = "0.1.0"
+description = "A reproducible LIBERO benchmark for vision-language-action policies"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = ["msgpack>=1.0.8,<2", "PyYAML>=6.0.2,<7"]
+
+[project.scripts]
+lingbot-bench = "lingbot_benchmark.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3,<8.4", "ruff==0.12.0", "jsonschema>=4.23,<4.24"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py38"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

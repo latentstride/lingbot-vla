@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "infer_request",
+  "description": "JSON projection of MessagePack v1. The data fields carry base64 here and raw binary on the wire.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "episode_id",
+    "request_id",
+    "instruction",
+    "request_seq",
+    "obs_step",
+    "seed",
+    "task_id",
+    "control_hz",
+    "images",
+    "state8",
+    "mode",
+    "injected_delay_ms",
+    "rtc"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "episode_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instruction": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "obs_step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "task_id": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "control_hz": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "front",
+        "wrist"
+      ],
+      "properties": {
+        "front": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dtype",
+            "shape",
+            "data",
+            "color",
+            "orientation"
+          ],
+          "properties": {
+            "dtype": {
+              "const": "u8"
+            },
+            "shape": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "const": 256
+                },
+                {
+                  "const": 256
+                },
+                {
+                  "const": 3
+                }
+              ],
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "data": {
+              "type": "string",
+              "contentEncoding": "base64"
+            },
+            "color": {
+              "const": "RGB"
+            },
+            "orientation": {
+              "const": "raw_sim"
+            }
+          }
+        },
+        "wrist": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dtype",
+            "shape",
+            "data",
+            "color",
+            "orientation"
+          ],
+          "properties": {
+            "dtype": {
+              "const": "u8"
+            },
+            "shape": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "const": 256
+                },
+                {
+                  "const": 256
+                },
+                {
+                  "const": 3
+                }
+              ],
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "data": {
+              "type": "string",
+              "contentEncoding": "base64"
+            },
+            "color": {
+              "const": "RGB"
+            },
+            "orientation": {
+              "const": "raw_sim"
+            }
+          }
+        }
+      }
+    },
+    "state8": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dtype",
+        "shape",
+        "data"
+      ],
+      "properties": {
+        "dtype": {
+          "const": "f32-le"
+        },
+        "shape": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "const": 8
+            }
+          ],
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "sync_chunk",
+        "async_te",
+        "rtc_guided"
+      ]
+    },
+    "injected_delay_ms": {
+      "type": "integer",
+      "enum": [
+        0,
+        100,
+        200,
+        300
+      ]
+    },
+    "rtc": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "prev_request_id",
+            "action_space_id",
+            "prev_chunk_start_step",
+            "prefix_horizon",
+            "guidance_horizon",
+            "prev_chunk"
+          ],
+          "properties": {
+            "prev_request_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action_space_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "prev_chunk_start_step": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "prefix_horizon": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "guidance_horizon": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "prev_chunk": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "dtype",
+                "shape",
+                "data"
+              ],
+              "properties": {
+                "dtype": {
+                  "const": "f32-le"
+                },
+                "shape": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "data": {
+                  "type": "string",
+                  "contentEncoding": "base64"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

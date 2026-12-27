@@ -1,0 +1,5 @@
+model_id: mock
+ckpt_rev: builtin-v1
+dtype: float32
+chunk_len: 10
+rtc_dim: 7

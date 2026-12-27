@@ -1,0 +1,2 @@
+# Phase 2: use models/lingbot-vla/lingbot-vla/requirements.txt from the pinned VLADrop
+# checkout in configs/models/lingbot4b_libero.yaml, then lock the validated Linux environment.
