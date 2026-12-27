@@ -1,0 +1,174 @@
+{
+  "assets": [
+    {
+      "bucket": "openpi-assets",
+      "bytes": 1914,
+      "checksum": "l595yA==",
+      "generation": "1757354341826612",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/assets/physical-intelligence/libero/norm_stats.json",
+      "path": "weights/assets/physical-intelligence/libero/norm_stats.json",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 23493,
+      "checksum": "Pv6Rvg==",
+      "generation": "1757354341847223",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/_METADATA",
+      "path": "weights/params/_METADATA",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 17952,
+      "checksum": "LEfJOw==",
+      "generation": "1757354341829429",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/_sharding",
+      "path": "weights/params/_sharding",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 9062,
+      "checksum": "PlgOXQ==",
+      "generation": "1757354341837422",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/array_metadatas/process_0",
+      "path": "weights/params/array_metadatas/process_0",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 42307,
+      "checksum": "SGdLxw==",
+      "generation": "1757354341898666",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/d/98a77a52a8eb845ae4830eb7fe983979",
+      "path": "weights/params/d/98a77a52a8eb845ae4830eb7fe983979",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 120,
+      "checksum": "SGdLxw==",
+      "generation": "1757354341840925",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/manifest.ocdbt",
+      "path": "weights/params/manifest.ocdbt",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 2449323387,
+      "checksum": "RnXVZg==",
+      "generation": "1757354342041664",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/0eaaecefaa9720d30a32cc56e65fd345",
+      "path": "weights/params/ocdbt.process_0/d/0eaaecefaa9720d30a32cc56e65fd345",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 2307885530,
+      "checksum": "Zdn1CA==",
+      "generation": "1757354341926731",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/155391c1cbf93a1be16266de052e5b48",
+      "path": "weights/params/ocdbt.process_0/d/155391c1cbf93a1be16266de052e5b48",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 1077,
+      "checksum": "SGdLxw==",
+      "generation": "1757354341840735",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/2b6985f48e9da86f68627a7608c5bc25",
+      "path": "weights/params/ocdbt.process_0/d/2b6985f48e9da86f68627a7608c5bc25",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 2150232827,
+      "checksum": "yuEuTQ==",
+      "generation": "1757354341938583",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/475fab3ee8821662585a8cde3eb32e22",
+      "path": "weights/params/ocdbt.process_0/d/475fab3ee8821662585a8cde3eb32e22",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 1608436908,
+      "checksum": "gpmyhg==",
+      "generation": "1757354341906218",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/6c54da5a6f62c20a09c0f3f8c3329e00",
+      "path": "weights/params/ocdbt.process_0/d/6c54da5a6f62c20a09c0f3f8c3329e00",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 2240080987,
+      "checksum": "4+0XtA==",
+      "generation": "1757354341915025",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/896bf93c5cf2e8ddd274a6ea0a2feec0",
+      "path": "weights/params/ocdbt.process_0/d/896bf93c5cf2e8ddd274a6ea0a2feec0",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 217,
+      "checksum": "SGdLxw==",
+      "generation": "1757354341886074",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/bc613ff288a162563e622d01bb60622a",
+      "path": "weights/params/ocdbt.process_0/d/bc613ff288a162563e622d01bb60622a",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 2926522,
+      "checksum": "Ibt0iQ==",
+      "generation": "1757354341848154",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/bda87d9791f23df771cd2d15293780cc",
+      "path": "weights/params/ocdbt.process_0/d/bda87d9791f23df771cd2d15293780cc",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 1680102856,
+      "checksum": "nhZ3lQ==",
+      "generation": "1757354341921326",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/d/efbb46173882cb35ed41ffe0c2db8a5e",
+      "path": "weights/params/ocdbt.process_0/d/efbb46173882cb35ed41ffe0c2db8a5e",
+      "service": "gcs"
+    },
+    {
+      "bucket": "openpi-assets",
+      "bytes": 322,
+      "checksum": "SGdLxw==",
+      "generation": "1757354341843968",
+      "method": "crc32c",
+      "object": "checkpoints/pi05_libero/params/ocdbt.process_0/manifest.ocdbt",
+      "path": "weights/params/ocdbt.process_0/manifest.ocdbt",
+      "service": "gcs"
+    },
+    {
+      "bucket": "big_vision",
+      "bytes": 4264023,
+      "checksum": "FCCtyYVnIKVZ6KhyhLGV4g==",
+      "generation": "1711547605575873",
+      "method": "md5",
+      "object": "paligemma_tokenizer.model",
+      "path": "processor/big_vision/paligemma_tokenizer.model",
+      "service": "gcs"
+    }
+  ]
+}

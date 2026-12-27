@@ -260,6 +260,18 @@
         "minimum": 0
       }
     },
+    "preprocessing_ms_list": {
+      "type": "array",
+      "items": {"type": "number", "minimum": 0}
+    },
+    "postprocessing_ms_list": {
+      "type": "array",
+      "items": {"type": "number", "minimum": 0}
+    },
+    "device_vram_mb_list": {
+      "type": "array",
+      "items": {"type": "number", "minimum": 0}
+    },
     "rtt_ms_list": {
       "type": "array",
       "items": {

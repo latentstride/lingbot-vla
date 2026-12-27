@@ -54,7 +54,19 @@ def run_mock_episode(client, caps, config, manifest, task_id, state_index, delay
 
 
 def run_sync_episode(
-    client, caps, config, manifest, task_id, state_index, delay, plant, *, record_frame=None
+    client,
+    caps,
+    config,
+    manifest,
+    task_id,
+    state_index,
+    delay,
+    plant,
+    *,
+    record_frame=None,
+    collect_policy_measurements=False,
+    check_deadline=None,
+    check_observation=None,
 ):
     """Run the shared synchronous loop against a synthetic or LIBERO plant."""
     mode = "sync_chunk"
@@ -67,6 +79,8 @@ def run_sync_episode(
     )
     start = time.monotonic()
     observation = plant.reset()
+    if check_observation is not None:
+        check_observation(observation)
     if record_frame:
         record_frame(observation.front)
     positions = [list(observation.position)]
@@ -75,7 +89,10 @@ def run_sync_episode(
     wall_ms = [(time.monotonic() - start) * 1000]
     clipped_actions = 0
     goal, done = False, False
+    preprocessing_ms, postprocessing_ms, device_vram_mb = [], [], []
     while scheduler.step < config.max_steps and not (goal or done):
+        if check_deadline is not None:
+            check_deadline()
         step = scheduler.step
         if scheduler.request_due():
             seq = len(inference_ms)
@@ -103,6 +120,11 @@ def run_sync_episode(
             ready = time.monotonic()
             require(scheduler.accept(delivery, ready) == "accepted", "Mock chunk was not accepted")
             inference_ms.append(response.inference_time_ms)
+            if collect_policy_measurements:
+                require(response.device_vram_mb is not None, "Policy GPU telemetry is missing")
+                preprocessing_ms.append(response.preprocessing_ms)
+                postprocessing_ms.append(response.postprocessing_ms)
+                device_vram_mb.append(response.device_vram_mb)
             rtt_ms.append((received - sent) * 1000)
             age_ms.append((ready - sent) * 1000)
             inference_requests.append(
@@ -129,7 +151,7 @@ def run_sync_episode(
         wall_ms.append((time.monotonic() - start) * 1000)
     steps = len(actions)
     jerk, jerk_count = jerk_rms(positions, config.control_hz)
-    return {
+    record = {
         "schema_version": 1,
         "run_id": manifest["run_id"],
         "episode_id": episode_id,
@@ -140,7 +162,7 @@ def run_sync_episode(
         "ckpt_rev": caps.ckpt_rev,
         "dtype": caps.dtype,
         "precision_policy": caps.dtype,
-        "norm_stats_digest": None,
+        "norm_stats_digest": manifest.get("environment", {}).get("norm_stats_digest"),
         "suite": config.suite,
         "task_id": task_id,
         "task_name": plant.instruction,
@@ -151,9 +173,11 @@ def run_sync_episode(
         "policy_seed": policy_seed,
         "mode": mode,
         "delay_ms": delay,
-        "status": "smoke_only",
-        "success": True if goal else False if done else None,
-        "termination_reason": "goal" if goal else "env_done" if done else "smoke_limit",
+        "status": "smoke_only" if config.smoke else "complete",
+        "success": bool(goal) if goal or done or not config.smoke else None,
+        "termination_reason": (
+            "goal" if goal else "env_done" if done else "smoke_limit" if config.smoke else "timeout"
+        ),
         "steps": steps,
         "warmup_steps": plant.warmup_steps,
         "max_steps": config.max_steps,
@@ -185,6 +209,13 @@ def run_sync_episode(
         "video_relpath": None,
         "video_digest": None,
     }
+    if collect_policy_measurements:
+        record.update(
+            preprocessing_ms_list=preprocessing_ms,
+            postprocessing_ms_list=postprocessing_ms,
+            device_vram_mb_list=device_vram_mb,
+        )
+    return record
 
 
 def mock_summary(records):

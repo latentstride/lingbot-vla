@@ -182,6 +182,7 @@ class Response:
     server_queue_ms: float = 0.0
     action_space: str = ACTION_SPACE
     rtc_chunk: Optional[RTCChunk] = None
+    device_vram_mb: Optional[float] = None
 
     def __post_init__(self):
         require(
@@ -226,6 +227,12 @@ class Response:
         )
         if self.rtc_chunk is not None:
             require(self.rtc_chunk.actions.shape[0] == self.chunk_len, "RTC chunk length mismatch")
+        require(
+            self.device_vram_mb is None
+            or numeric(self.device_vram_mb)
+            and self.device_vram_mb >= 0,
+            "Invalid GPU memory sample",
+        )
 
     def validate_request(self, request):
         require(
@@ -258,6 +265,8 @@ def pack(message):
             data["rtc"] = dict(vars(message.rtc), prev_chunk=array_object(message.rtc.prev_chunk))
     else:
         require(isinstance(message, Response), "Unknown protocol message")
+        if message.device_vram_mb is None:
+            data.pop("device_vram_mb")
         data["action_chunk"] = array_object(message.action_chunk)
         if message.rtc_chunk is not None:
             data["rtc_chunk"] = dict(
@@ -299,6 +308,7 @@ def unpack(payload, message_type):
                 rtc["prev_chunk"] = parse_array(rtc["prev_chunk"])
                 data["rtc"] = RTCPrefix(**rtc)
         elif message_type is Response:
+            data.setdefault("device_vram_mb", None)
             data["action_chunk"] = parse_array(data["action_chunk"])
             if data["rtc_chunk"] is not None:
                 rtc = data["rtc_chunk"]

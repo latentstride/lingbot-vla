@@ -112,6 +112,11 @@
       "type": "number",
       "minimum": 0
     },
+    "device_vram_mb": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Whole-device NVIDIA memory in decimal MB, sampled immediately after inference."
+    },
     "server_queue_ms": {
       "type": "number",
       "minimum": 0

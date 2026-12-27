@@ -3,7 +3,7 @@ status: selected_for_phase2
 source: https://github.com/Physical-Intelligence/openpi
 code_rev: 215abfb217dbac7d5f1273282331b9b1866c0479
 checkpoint: gs://openpi-assets/checkpoints/pi05_libero
-ckpt_rev: null  # Phase 2 records the immutable GCS object manifest digest
+ckpt_rev: gcs-assets-sha256:b05062d6ce5445b25c6b069b70b6e6b376edb6f0e59830f2006eee40d487d917
 norm_stats: assets/physical-intelligence/libero/norm_stats.json
 norm_type: q01_q99
 dtype: bfloat16
