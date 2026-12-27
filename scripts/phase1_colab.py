@@ -175,6 +175,8 @@ def cpu_preflight(repo, project):
                     "from lingbot_benchmark.sim.libero import write_libero_config; "
                     "write_libero_config(*map(Path, argv[1:])); "
                     "from libero.libero import benchmark; "
+                    "from libero.libero.envs import OffScreenRenderEnv; "
+                    "assert callable(OffScreenRenderEnv); "
                     "suite = benchmark.get_benchmark_dict()['libero_spatial'](task_order_index=0); "
                     "assert len(suite.get_task_init_states(0)) >= 2",
                     source,
