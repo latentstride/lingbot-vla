@@ -17,3 +17,7 @@ Pass `--config configs/eval/spatial_smoke.yaml` to override the packaged smoke d
 The shared package targets Python 3.8–3.12. Local development uses Python 3.12.
 See [protocol](docs/protocol.md), [benchmark design](docs/benchmark.md) and
 [upstream sources](docs/upstream_lock.md).
+
+The [Phase 1 smoke](docs/phase1.md) adds the LIBERO EGL runner and the
+[Colab launch notebook](notebooks/01_phase1_libero_smoke.ipynb). Prepare its dependency cache
+on CPU before an approved L4 session.

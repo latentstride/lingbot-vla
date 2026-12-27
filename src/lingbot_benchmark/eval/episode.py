@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import time
 
-from ..observations import make_state8
 from ..policies.base import EpisodeContext
 from ..protocol import Array, Request, require
+from ..sim.libero import Observation
 from .metrics import jerk_rms
 from .scheduler import ChunkScheduler, delay_delivery
 from .storage import identity
@@ -29,23 +29,53 @@ def episode_key(manifest, task_id, state_index, seed, mode, delay):
     )
 
 
+class MockPlant:
+    instruction = "mock task"
+    bddl_digest = None
+    warmup_steps = 0
+
+    def __init__(self, state_index):
+        self.goal_x = 0.011 + state_index * 0.001
+        self.init_state_digest = identity(["mock", state_index])
+        self.position = (0.0, 0.0, 0.0)
+
+    def reset(self):
+        return Observation(CAMERA, CAMERA, self.position, IDENTITY_QUAT, (0.0, 0.0))
+
+    def step(self, action):
+        self.position = tuple(self.position[axis] + action[axis] * 0.01 for axis in range(3))
+        return self.reset(), False, self.position[0] >= self.goal_x
+
+
 def run_mock_episode(client, caps, config, manifest, task_id, state_index, delay):
-    """Exercise the synchronous harness with a deterministic synthetic plant."""
+    return run_sync_episode(
+        client, caps, config, manifest, task_id, state_index, delay, MockPlant(state_index)
+    )
+
+
+def run_sync_episode(
+    client, caps, config, manifest, task_id, state_index, delay, plant, *, record_frame=None
+):
+    """Run the shared synchronous loop against a synthetic or LIBERO plant."""
     mode = "sync_chunk"
-    require(config.modes == (mode,), "The mock CLI runs synchronous smoke episodes")
+    require(config.modes == (mode,), "Expected synchronous smoke config")
     episode_id = episode_key(manifest, task_id, state_index, config.seed, mode, delay)
     policy_seed = int(identity([config.seed, task_id, state_index])[:15], 16)
     client.reset(EpisodeContext(episode_id, policy_seed))
     scheduler = ChunkScheduler(
         episode_id, caps, control_hz=config.control_hz, replan_steps=config.replan_steps
     )
-    positions = [[0.0, 0.0, 0.0]]
-    actions, inference_ms, rtt_ms, age_ms, inference_requests = [], [], [], [], []
-    wall_ms = [0.0]
-    clipped_actions = 0
     start = time.monotonic()
-    goal = False
-    while scheduler.step < config.max_steps and not goal:
+    observation = plant.reset()
+    if record_frame:
+        record_frame(observation.front)
+    positions = [list(observation.position)]
+    quaternions = [list(observation.quaternion)]
+    actions, inference_ms, rtt_ms, age_ms, inference_requests = [], [], [], [], []
+    wall_ms = [(time.monotonic() - start) * 1000]
+    clipped_actions = 0
+    goal, done = False, False
+    while scheduler.step < config.max_steps and not (goal or done):
         step = scheduler.step
         if scheduler.request_due():
             seq = len(inference_ms)
@@ -56,11 +86,11 @@ def run_mock_episode(client, caps, config, manifest, task_id, state_index, delay
                 step,
                 policy_seed,
                 task_id,
-                "mock task",
+                plant.instruction,
                 config.control_hz,
-                CAMERA,
-                CAMERA,
-                make_state8(positions[-1], IDENTITY_QUAT, (0.0, 0.0)),
+                observation.front,
+                observation.wrist,
+                observation.state8,
                 mode,
                 delay,
             )
@@ -91,9 +121,12 @@ def run_mock_episode(client, caps, config, manifest, task_id, state_index, delay
         require(applied is not None, "Mock scheduler had no action")
         clipped_actions += int(applied.clipped)
         actions.append(list(applied.action))
-        positions.append([positions[-1][axis] + applied.action[axis] * 0.01 for axis in range(3)])
+        observation, done, goal = plant.step(applied.action)
+        positions.append(list(observation.position))
+        quaternions.append(list(observation.quaternion))
+        if record_frame:
+            record_frame(observation.front)
         wall_ms.append((time.monotonic() - start) * 1000)
-        goal = positions[-1][0] >= 0.011 + state_index * 0.001
     steps = len(actions)
     jerk, jerk_count = jerk_rms(positions, config.control_hz)
     return {
@@ -106,23 +139,23 @@ def run_mock_episode(client, caps, config, manifest, task_id, state_index, delay
         "model_id": caps.model_id,
         "ckpt_rev": caps.ckpt_rev,
         "dtype": caps.dtype,
-        "precision_policy": "float32",
+        "precision_policy": caps.dtype,
         "norm_stats_digest": None,
         "suite": config.suite,
         "task_id": task_id,
-        "task_name": "mock task",
+        "task_name": plant.instruction,
         "init_state_index": state_index,
-        "init_state_digest": identity(["mock", state_index]),
-        "bddl_digest": None,
+        "init_state_digest": plant.init_state_digest,
+        "bddl_digest": plant.bddl_digest,
         "seed": config.seed,
         "policy_seed": policy_seed,
         "mode": mode,
         "delay_ms": delay,
         "status": "smoke_only",
-        "success": goal if goal else None,
-        "termination_reason": "goal" if goal else "smoke_limit",
+        "success": True if goal else False if done else None,
+        "termination_reason": "goal" if goal else "env_done" if done else "smoke_limit",
         "steps": steps,
-        "warmup_steps": 0,
+        "warmup_steps": plant.warmup_steps,
         "max_steps": config.max_steps,
         "replan_steps": config.replan_steps,
         "native_chunk_len": caps.chunk_len,
@@ -142,7 +175,7 @@ def run_mock_episode(client, caps, config, manifest, task_id, state_index, delay
         "trajectory": {
             "sim_time_s": [i / config.control_hz for i in range(steps + 1)],
             "eef_pos_m": positions,
-            "eef_quat_xyzw": [list(IDENTITY_QUAT)] * (steps + 1),
+            "eef_quat_xyzw": quaternions,
             "executed_action": actions,
             "wall_time_ms": wall_ms,
             "fallback_mask": [False] * steps,

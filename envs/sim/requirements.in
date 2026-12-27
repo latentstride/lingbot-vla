@@ -1,5 +1,17 @@
-# Phase 1 input, resolve and smoke on Colab Linux before locking.
-libero @ git+https://github.com/Lifelong-Robot-Learning/LIBERO.git@8f1084e3132a39270c3a13ebe37270a43ece2a01
+# Phase 1 Python 3.8 / Linux x86_64 environment candidate.
+# The Colab CPU preflight installs and checks requirements-linux-py38.lock.
+# LIBERO itself is a separate source checkout at the SHA in scripts/phase1_colab.py.
 robosuite==1.4.1
-mujoco
-imageio[ffmpeg]
+mujoco==3.2.3
+numpy==1.22.4
+torch==2.4.1+cpu
+bddl==1.0.1
+pyopengl==3.1.7
+opencv-python==4.6.0.66
+matplotlib==3.5.3
+setuptools<76
+msgpack>=1.0.8,<2
+PyYAML>=6.0.2,<7
+gym==0.25.2
+cloudpickle==2.1.0
+future==0.18.2

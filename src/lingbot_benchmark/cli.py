@@ -83,9 +83,19 @@ def main(argv=None):
     mock = commands.add_parser("mock", help="Run the CPU-only loopback smoke")
     mock.add_argument("--output", type=Path, required=True)
     mock.add_argument("--config", type=Path)
+    libero = commands.add_parser("libero-smoke", help="Run the approved LIBERO EGL smoke")
+    libero.add_argument("--output", type=Path, required=True)
+    libero.add_argument("--config", type=Path, required=True)
+    libero.add_argument("--libero-rev", required=True)
+    libero.add_argument("--env-lock-digest", required=True)
     args = parser.parse_args(argv)
     try:
-        run_mock(args)
+        if args.command == "libero-smoke":
+            from .sim.smoke import run_libero_cli
+
+            run_libero_cli(args, git_revision())
+        else:
+            run_mock(args)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     return 0
