@@ -15,7 +15,15 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from phase1_colab import LIBERO_REV, VM_BUNDLE, cache_paths, command, device_inventory, file_hash
+from phase1_colab import (
+    LIBERO_REV,
+    VM_BUNDLE,
+    cache_paths,
+    command,
+    device_inventory,
+    file_hash,
+    verified_cache,
+)
 from phase1_colab import system_preflight as system_checks
 from phase2_budget import (
     ATTACH_RELEASE_SECONDS,
@@ -113,18 +121,20 @@ def cache_cpu(repo, project, resolved, cfg, deadline):
     verified_drive = cfg.get("drive_free_gb", 0)
     if type(verified_drive) not in (int, float) or not 60 <= verified_drive < float("inf"):
         raise ValueError("Verify at least 60 GB free in the signed-in Drive quota panel")
-    if drive_free < 60_000_000_000 or local_free < 60_000_000_000:
-        raise OSError(
-            f"Need 60 GB free for staging; Drive reports {drive_free} and local VM {local_free} bytes"
-        )
     print(
         f"Pre-download capacity: Drive quota free {verified_drive:.1f} GB; mounted Drive free "
         f"{drive_free / 1e9:.1f} GB; VM local free {local_free / 1e9:.1f} GB."
     )
+    if drive_free < 60_000_000_000 or local_free < 60_000_000_000:
+        raise OSError(
+            f"Need 60 GB free for staging; Drive reports {drive_free} and local VM {local_free} bytes"
+        )
     # Only the approved CPU stage installs anything. Simulator artifacts are read-only here.
     _, archive, marker = cache_paths(repo, project)
     if not archive.is_file() or not marker.is_file():
         raise FileNotFoundError("The accepted Phase 1 simulator cache is missing")
+    metadata = verified_cache(archive, marker)
+    print(f"Verified existing Phase 1 simulator cache ({metadata['bytes']:,} bytes).")
     command(
         [sys.executable, "-m", "pip", "install", "uv==0.12.17", "google-crc32c==1.7.1"],
         timeout=min(left(deadline), 180),
