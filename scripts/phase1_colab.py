@@ -258,10 +258,19 @@ def gpu_smoke(repo, project, rate, spent=0.0):
             [sys.executable, __file__, "_restore", archive, marker, work],
             timeout=seconds_left(),
         )
+        # Colab can have the NVIDIA driver without a GLVND vendor registration.
+        nvidia_icd = work / "10_nvidia.json"
+        nvidia_icd.write_text(
+            json.dumps(
+                {"file_format_version": "1.0.0", "ICD": {"library_path": "libEGL_nvidia.so.0"}}
+            )
+        )
         runtime_env = dict(
             os.environ,
             MUJOCO_GL="egl",
+            MUJOCO_EGL_DEVICE_ID="0",
             PYOPENGL_PLATFORM="egl",
+            __EGL_VENDOR_LIBRARY_FILENAMES=str(nvidia_icd),
             PYTHONPATH=os.pathsep.join((str(repo / "src"), str(VM_BUNDLE / "libero"))),
             LIBERO_CONFIG_PATH=str(work / "libero-config"),
         )

@@ -5,6 +5,7 @@ import math
 import os
 import runpy
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from lingbot_benchmark import cli
 from lingbot_benchmark.config import EvalConfig
 from lingbot_benchmark.eval.storage import digest
 from lingbot_benchmark.sim import libero, smoke, video
-from lingbot_benchmark.sim.gpu import DeviceMemory
+from lingbot_benchmark.sim.gpu import DeviceMemory, egl_identity
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = REPO / "configs/eval/spatial_smoke.yaml"
@@ -263,3 +264,29 @@ def test_gpu_sample_requires_l4(monkeypatch):
 
     with pytest.raises(ValueError, match="L4"):
         l4_sample()
+
+
+@pytest.mark.parametrize(
+    "vendor, renderer",
+    [
+        (b"NVIDIA Corporation", b"NVIDIA L4/PCIe/SSE2"),
+        (b"Mesa", b"llvmpipe"),
+    ],
+)
+def test_egl_identity_requires_nvidia(monkeypatch, vendor, renderer):
+    calls = []
+    context = SimpleNamespace(
+        make_current=lambda: calls.append("current"),
+        free=lambda: calls.append("free"),
+    )
+    gl = SimpleNamespace(
+        GL_VENDOR=1, GL_RENDERER=2, glGetString={1: vendor, 2: renderer}.__getitem__
+    )
+    monkeypatch.setitem(sys.modules, "mujoco", SimpleNamespace(GLContext=lambda *_: context))
+    monkeypatch.setitem(sys.modules, "OpenGL.GL", gl)
+    if vendor == b"Mesa":
+        with pytest.raises(ValueError, match="Expected NVIDIA EGL"):
+            egl_identity()
+    else:
+        assert egl_identity() == {"gl_vendor": vendor.decode(), "gl_renderer": renderer.decode()}
+    assert calls == ["current", "free"]

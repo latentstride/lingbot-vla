@@ -6,6 +6,24 @@ from threading import Event, Thread
 from ..protocol import require
 
 
+def egl_identity():
+    from mujoco import GLContext
+    from OpenGL.GL import GL_RENDERER, GL_VENDOR, glGetString
+
+    context = GLContext(16, 16)
+    try:
+        context.make_current()
+        vendor = (glGetString(GL_VENDOR) or b"").decode("utf-8")
+        renderer = (glGetString(GL_RENDERER) or b"").decode("utf-8")
+    finally:
+        context.free()
+    require(
+        vendor.startswith("NVIDIA") and bool(renderer),
+        f"Expected NVIDIA EGL, found {vendor} / {renderer}",
+    )
+    return {"gl_vendor": vendor, "gl_renderer": renderer}
+
+
 def l4_sample():
     result = subprocess.run(
         ["nvidia-smi", "--query-gpu=name,memory.used", "--format=csv,noheader,nounits"],

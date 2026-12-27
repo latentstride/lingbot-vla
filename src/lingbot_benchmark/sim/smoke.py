@@ -13,8 +13,8 @@ from ..eval.storage import EpisodeStore, atomic_write, digest, identity, json_by
 from ..policies.random_policy import RandomPolicy
 from ..protocol import require
 from ..transport import PolicyClient, serve
-from .gpu import DeviceMemory, l4_sample
-from .libero import LiberoBackend
+from .gpu import DeviceMemory, egl_identity, l4_sample
+from .libero import LiberoBackend, configure_egl
 from .video import VideoFrames, extract_png
 
 
@@ -36,6 +36,7 @@ def validate_smoke(config):
 
 
 def environment_manifest(gpu_name, libero_rev, lock_digest):
+    configure_egl()
     return {
         "python": platform.python_version(),
         "system": platform.system(),
@@ -48,6 +49,7 @@ def environment_manifest(gpu_name, libero_rev, lock_digest):
         "numpy": version("numpy"),
         "torch": version("torch"),
         "render_backend": "egl",
+        **egl_identity(),
     }
 
 

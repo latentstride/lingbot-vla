@@ -3,8 +3,9 @@
 The CPU cell prepares a standalone Linux Python 3.8 runtime, installs and checks the hashed simulator
 dependency lock, and caches the runtime and pinned LIBERO assets in the project's Drive folder.
 The archive includes CPU-only PyTorch for official initial-state tensors. The GPU cell restores
-and verifies the cache without installing packages. MuJoCo EGL performs the rendering on L4. CPU
-cache preparation and the approved L4 run are separate notebook cells.
+and verifies the cache without installing packages. The Colab launcher selects the NVIDIA EGL
+driver for the simulator process. The smoke checks the OpenGL vendor and records the renderer in
+the run manifest. CPU cache preparation and the approved L4 run are separate notebook cells.
 
 The approved cell runs task 0, initial-state indices 0 and 1, with ten settling steps and no more
 than thirty random-policy actions per episode. The policy uses a seeded CPU RNG and the protocol
