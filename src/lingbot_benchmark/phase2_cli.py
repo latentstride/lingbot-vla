@@ -46,6 +46,7 @@ def policy(args):
                     "model": args.model,
                     "capabilities": vars(adapter.describe()),
                     "strict_load": True,
+                    "strict_load_details": adapter.backend.strict_load_details,
                     "norm_stats_digest": digest(adapter.norm_stats_path.read_bytes()),
                     "export_config_digest": digest(args.export_config.read_bytes())
                     if args.export_config is not None and args.model == "lingbot"
@@ -81,6 +82,7 @@ def benchmark(args):
             "norm_stats_digest": ready["norm_stats_digest"],
             "export_config_digest": ready["export_config_digest"],
             "strict_load": True,
+            "strict_load_details": ready["strict_load_details"],
             "camera_rotation_degrees": 180,
         }
     )
@@ -88,7 +90,7 @@ def benchmark(args):
         args.repo
         / "configs"
         / "eval"
-        / ("spatial_smoke.yaml" if args.smoke else "spatial_core.yaml")
+        / ("spatial_phase2_smoke.yaml" if args.smoke else "spatial_core.yaml")
     )
     config = benchmark_config(path, smoke=args.smoke, states=args.states)
 

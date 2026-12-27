@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from lingbot_benchmark.config import EvalConfig
 from lingbot_benchmark.eval.comparison import comparison, load_run, p95
 from lingbot_benchmark.eval.episode import IDENTITY_QUAT
 from lingbot_benchmark.eval.storage import digest
@@ -268,6 +269,12 @@ def test_phase2_budget_and_integrity_guards(tmp_path, monkeypatch):
         {"rate_cu_per_hour": 2.73, "phase2_meter_used_cu": 2, "max_minutes": 999}, 4
     )
     assert previous == 4 and budget.cu(seconds, rate) == pytest.approx(11)
+    _, rate, seconds = budget.reserve(
+        {"rate_cu_per_hour": 2.73, "phase2_meter_used_cu": 0.5, "max_minutes": 999},
+        1,
+        stage="smoke",
+    )
+    assert budget.cu(seconds, rate) == pytest.approx(2)
     blob = tmp_path / "asset.bin"
     blob.write_bytes(b"some trusted weights")
     import time
@@ -294,6 +301,8 @@ def test_smoke_gate_models_short_run_and_vram(monkeypatch):
         "status": "smoke_only",
         "task_id": 0,
         "warmup_steps": 10,
+        "max_steps": 220,
+        "success": False,
         "steps": 30,
         "video_relpath": "videos/sample.mp4",
         "infer_ms_list": [800.0, 900.0],
@@ -303,13 +312,32 @@ def test_smoke_gate_models_short_run_and_vram(monkeypatch):
     }
     rows = [dict(smoke, init_state_index=index) for index in (0, 1)]
     estimate = budget.smoke_model_estimate(rows, 35, 55, 20100)
-    assert estimate["p95_inference_ms"] == 900
+    assert estimate["cold_first_inference_ms"] == 800
+    assert estimate["hot_p95_inference_ms"] == 900
     assert estimate["peak_vram_mb"] == 20100
     assert estimate["full_episode_upper_seconds"] == pytest.approx(10 / 30 * 220 + 15)
     with pytest.raises(ValueError, match="24,000 MB"):
         budget.smoke_model_estimate(rows, 35, 55, 24000)
     with pytest.raises(ValueError, match="both hardware smoke episodes"):
         budget.smoke_model_estimate(rows[:1], 35, 55, 20100)
+
+
+def test_phase2_smoke_preserves_phase1_and_runs_full_horizon(monkeypatch):
+    config = benchmark_config(REPO / "configs/eval/spatial_phase2_smoke.yaml", smoke=True)
+    assert (config.task_ids, config.init_states, config.max_steps, config.replan_steps) == (
+        (0,),
+        (0, 1),
+        220,
+        5,
+    )
+    assert EvalConfig.load(REPO / "configs/eval/spatial_smoke.yaml").max_steps == 30
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    synthesize = import_module("phase2_lingbot_export")
+    source = b"class Arguments:\n    chunk_size: int = field(default=50)\n    align: dict = field(default_factory=dict)\n"
+    assert synthesize.literal_defaults(source, "Arguments", ("chunk_size", "align")) == {
+        "chunk_size": 50,
+        "align": {},
+    }
 
 
 def test_phase2_notebook_is_unexecuted_and_approvals_are_off():

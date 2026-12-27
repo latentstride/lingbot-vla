@@ -174,7 +174,9 @@ def run_sync_episode(
         "mode": mode,
         "delay_ms": delay,
         "status": "smoke_only" if config.smoke else "complete",
-        "success": bool(goal) if goal or done or not config.smoke else None,
+        "success": bool(goal)
+        if collect_policy_measurements or goal or done or not config.smoke
+        else None,
         "termination_reason": (
             "goal" if goal else "env_done" if done else "smoke_limit" if config.smoke else "timeout"
         ),

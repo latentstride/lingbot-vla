@@ -335,6 +335,7 @@ def cache_assets(repo, project, model, deadline):
             verified[entry["path"]] = verify_asset(destination, entry, deadline)
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
+        print(f"{model}: download and verify {entry['path']} ({entry['bytes']:,} bytes)")
         temporary = destination.with_suffix(destination.suffix + ".partial")
         # Download locally first so resumed HTTP transfers never expose incomplete Drive files.
         local = Path("/content") / f"lingbot-phase2-download-{model}"

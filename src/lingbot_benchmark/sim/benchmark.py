@@ -24,7 +24,7 @@ def benchmark_config(path, *, smoke, states=5):
         init_states=(0, 1) if smoke else INITIAL_STATES,
         minimum_states=2 if smoke else 3,
         warmup_steps=10,
-        max_steps=30 if smoke else 220,
+        max_steps=220,
         replan_steps=5,
         smoke=smoke,
     )

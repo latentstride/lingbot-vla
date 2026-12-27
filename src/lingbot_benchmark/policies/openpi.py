@@ -32,6 +32,11 @@ class OpenPiBackend:
         )
         params = model.restore_params(checkpoint / "params", dtype=jnp.bfloat16)
         network = spec.load(params, remove_extra_params=False)
+        self.strict_load_details = {
+            "parameter_tree": "orbax",
+            "missing_keys": 0,
+            "unexpected_keys": 0,
+        }
         data = train.data.create(checkpoint / "assets", spec)
         require(
             data.asset_id == "physical-intelligence/libero" and data.use_quantile_norm,

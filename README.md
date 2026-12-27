@@ -21,3 +21,16 @@ See [protocol](docs/protocol.md), [benchmark design](docs/benchmark.md) and
 The [Phase 1 smoke](docs/phase1.md) adds the LIBERO EGL runner and the
 [Colab launch notebook](notebooks/01_phase1_libero_smoke.ipynb). Prepare its dependency cache
 on CPU before an approved L4 session.
+
+The [Phase 2 launch plan](docs/phase2-launch-request.md) compares OpenPI `pi05_libero`
+with a community LIBERO post-training checkpoint of the official
+`robbyant/lingbot-vla-4b` base. This project's approval covers personal noncommercial
+research and portfolio evaluation. Model weights stay in the private project Drive cache.
+
+- OpenPI code is pinned at `215abfb217dbac7d5f127328331b9b1866c0479` under Apache-2.0.
+  The released `pi05_libero` checkpoint uses a generation-pinned GCS inventory, with
+  Gemma terms documented by OpenPI. [OpenPI source](https://github.com/Physical-Intelligence/openpi) · [Gemma terms](https://github.com/Physical-Intelligence/openpi/blob/main/LICENSE_GEMMA.txt)
+- The LingBot community checkpoint is pinned at `8ca0504246acacd250ed5dcf1f6bab407505e6d2`.
+  The official LingBot base uses Apache-2.0. The community release lists no separate weight
+  license. The Qwen2.5-VL processor at `66285546d2b821cf421d4f5eb2576359d3770cd3` is
+  subject to the Qwen Research License. [LingBot base](https://huggingface.co/robbyant/lingbot-vla-4b#license-agreement) · [Community weights](https://huggingface.co/s1ghhh/VLADrop_LingbotVLA_LIBERO_Baseline/tree/8ca0504246acacd250ed5dcf1f6bab407505e6d2) · [Qwen terms](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct/blob/66285546d2b821cf421d4f5eb2576359d3770cd3/LICENSE)

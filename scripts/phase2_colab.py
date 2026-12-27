@@ -64,6 +64,14 @@ def review(settings, project):
         raise ValueError(
             "LingBot requires reviewed community weights terms and the resolved export YAML"
         )
+    receipt = json.loads(path.with_suffix(".provenance.json").read_text())
+    if (
+        receipt["synthesized"] is not True
+        or receipt["yaml_sha256"] != sha256
+        or receipt["vladrop_revision"] != "782d3e567c74fa90492588c1ad49351bde61cb7a"
+        or receipt["hf_revision"] != "8ca0504246acacd250ed5dcf1f6bab407505e6d2"
+    ):
+        raise ValueError("LingBot export provenance does not match the approved pinned synthesis")
     return path
 
 
@@ -72,7 +80,7 @@ def session_budget(project, settings, stage):
     journal = project / "manifests" / "phase2-sessions"
     journal.mkdir(parents=True, exist_ok=True)
     estimates = [json.loads(path.read_text())["accounted_cu"] for path in journal.glob("*.json")]
-    spent, rate, seconds = reserve(settings, sum(estimates))
+    spent, rate, seconds = reserve(settings, sum(estimates), stage=stage)
     start = time.monotonic()
     filename = journal / f"{stage}-{uuid.uuid4().hex}.json"
     receipt = {
@@ -100,6 +108,19 @@ def session_budget(project, settings, stage):
 def cache_cpu(repo, project, resolved, cfg, deadline):
     if device_inventory():
         raise ValueError("Dependency and asset caching requires a standard CPU runtime")
+    drive_free = shutil.disk_usage(project).free
+    local_free = shutil.disk_usage("/content").free
+    verified_drive = cfg.get("drive_free_gb", 0)
+    if type(verified_drive) not in (int, float) or not 60 <= verified_drive < float("inf"):
+        raise ValueError("Verify at least 60 GB free in the signed-in Drive quota panel")
+    if drive_free < 60_000_000_000 or local_free < 60_000_000_000:
+        raise OSError(
+            f"Need 60 GB free for staging; Drive reports {drive_free} and local VM {local_free} bytes"
+        )
+    print(
+        f"Pre-download capacity: Drive quota free {verified_drive:.1f} GB; mounted Drive free "
+        f"{drive_free / 1e9:.1f} GB; VM local free {local_free / 1e9:.1f} GB."
+    )
     # Only the approved CPU stage installs anything. Simulator artifacts are read-only here.
     _, archive, marker = cache_paths(repo, project)
     if not archive.is_file() or not marker.is_file():
@@ -112,7 +133,9 @@ def cache_cpu(repo, project, resolved, cfg, deadline):
     if uv is None:
         raise OSError("The approved CPU stage could not locate uv")
     for model in MODELS:
+        print(f"{model}: preparing isolated CPU environment")
         install_runtime(repo, project, model, uv, deadline)
+        print(f"{model}: caching pinned model assets")
         cache_assets(repo, project, model, deadline)
     # Inspect the reviewed resolved export against the pinned cached HF config before L4.
     work_probe = (
@@ -331,12 +354,14 @@ def run_model(repo, project, model, context, deadline, *, smoke, states):
         "cache_hit": True,
         "runtime_archive_sha256": runtime["sha256"],
         "peak_load_mb": peak,
+        "vram_before_load_mb": baseline,
         "vram_after_release_mb": released,
     }
     if smoke:
         result.update(
             smoke_model_estimate(records(output / "episodes.jsonl"), loaded, restored, peak)
         )
+        result["strict_load_details"] = json.loads(ready.read_text())["strict_load_details"]
     else:
         result.update({"load_seconds": loaded, "restore_seconds": restored})
     stamp(output / "model_session.json", result)
@@ -454,11 +479,28 @@ def run_l4(repo, project, export, settings, deadline, max_seconds, *, smoke):
             raise ValueError("Reviewed LingBot export changed during the Drive copy")
         env, lock_digest, sim_seconds = sim_runtime(repo, project, work, deadline)
         context = (work, reviewed, baseline, env, lock_digest)
-        models = {
-            model: run_model(repo, project, model, context, deadline, smoke=smoke, states=states)
-            for model in MODELS
-            if smoke or complete.get(model, 0) < states * 5
-        }
+        models = {}
+        for model in MODELS:
+            if smoke or complete.get(model, 0) < states * 5:
+                models[model] = run_model(
+                    repo, project, model, context, deadline, smoke=smoke, states=states
+                )
+                if smoke and model == "pi05" and not models[model]["successes"]:
+                    rows = records(root / model / "episodes.jsonl")
+                    if any(
+                        row["clipped_actions"] > row["steps"] / 2
+                        or max(
+                            sum(
+                                (x - y) ** 2 for x, y in zip(pos, row["trajectory"]["eef_pos_m"][0])
+                            )
+                            for pos in row["trajectory"]["eef_pos_m"]
+                        )
+                        < 0.0001
+                        for row in rows
+                    ):
+                        raise RuntimeError(
+                            "OpenPI scored 0/2 with abnormal motion; inspect videos before another model"
+                        )
         if smoke:
             gate = {
                 "schema_version": 1,
@@ -468,9 +510,12 @@ def run_l4(repo, project, export, settings, deadline, max_seconds, *, smoke):
                 "sim_restore_seconds": sim_seconds,
                 "models": models,
             }
-            estimate = projected_seconds(gate, {model: 25 for model in MODELS})
-            gate["formal_25x2_seconds"] = estimate
-            gate["formal_25x2_cu_at_smoke_rate"] = cu(estimate, settings["rate_cu_per_hour"])
+            for episodes in (25, 15):
+                estimate = projected_seconds(gate, {model: episodes for model in MODELS})
+                gate[f"formal_{episodes}x2_seconds"] = estimate
+                gate[f"formal_{episodes}x2_cu_at_smoke_rate"] = cu(
+                    estimate, settings["rate_cu_per_hour"]
+                )
             path = root / "smoke_gate.json"
             stamp(path, gate)
             print(json.dumps(gate, indent=2))

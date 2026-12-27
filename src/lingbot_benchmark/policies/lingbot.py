@@ -11,6 +11,7 @@ class LingBotPolicyAdapter(LiberoModelAdapter):
     def __init__(self, spec, checkpoint, processor, export, source, sample_memory):
         self.norm_stats_path = source / spec["norm_stats"]
         backend = LingBotBackend(checkpoint, processor, export, self.norm_stats_path)
+        backend.strict_load_details["processor_revision"] = spec["processor_rev"]
         super().__init__(spec, backend, sample_memory)
 
 
@@ -58,6 +59,12 @@ class LingBotBackend:
         if export["model"].get("vocab_size"):
             spec.vocab_size = export["model"]["vocab_size"]
         model = LingBotVlaInferencePolicy(spec, tokenizer_path=str(processor))
+        index = json.loads((checkpoint / "model.safetensors.index.json").read_text())["weight_map"]
+        shards = {item.name for item in checkpoint.glob("*.safetensors")}
+        require(
+            len(shards) == 4 and shards == set(index.values()),
+            "Expected four indexed LingBot shards",
+        )
         load_model_weights(model, str(checkpoint), strict=True)
         model.feature_transform = None
         model.action_dim = 7
@@ -65,6 +72,15 @@ class LingBotBackend:
         stats = json.loads(stats_file.read_text())["norm_stats"]
         self.state_bounds = quantile_bounds(stats, "state", 8)
         self.action_bounds = quantile_bounds(stats, "actions", 7)
+        self.strict_load_details = {
+            "shards": sorted(shards),
+            "missing_keys": 0,
+            "unexpected_keys": 0,
+            "state_q01_q99": self.state_bounds,
+            "action_q01_q99": self.action_bounds,
+            "image_rotation_degrees": 180,
+            "libero_action_shape": (50, 7),
+        }
         self.processor = build_processor(str(processor))
         self.network = model.to(dtype=torch.bfloat16, device="cuda").eval()
         self.spec = spec
@@ -120,4 +136,7 @@ class LingBotBackend:
         require(tuple(native.shape) == (1, 50, 75), "Unexpected raw LingBot action chunk")
         result = native[0].float().cpu().numpy()
         require(bool(self.np.isfinite(result).all()), "Non-finite raw LingBot action chunk")
-        return libero_lingbot_actions(result, self.action_bounds)
+        actions = libero_lingbot_actions(result, self.action_bounds)
+        motion_max = max(abs(value) for row in actions for value in row[:6])
+        require(0 < motion_max <= 4, "LingBot returned idle or anomalously large OSC motion")
+        return actions
