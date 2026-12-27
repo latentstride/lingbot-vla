@@ -1,7 +1,7 @@
 # Benchmark and storage
 
 The frozen manifests use LIBERO-Spatial task order 0 and seed 7. Smoke uses task 0 with two official
-initial-state indices (0 and 1) and 10 controlled steps at most. Core uses tasks 0, 2, 4, 6 and 8
+initial-state indices (0 and 1) and 30 controlled steps at most. Core uses tasks 0, 2, 4, 6 and 8
 with indices 0 through 4 (25 episodes per model). The budget guard can reduce core to indices
 0 through 2 (15 episodes per model) while preserving all five tasks. Realtime evaluates those same
 five tasks with indices 0 through 2 per cell, across three schedulers and four delays (180 episodes).

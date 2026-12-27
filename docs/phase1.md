@@ -7,11 +7,13 @@ and verifies the cache without installing packages. MuJoCo EGL performs the rend
 cache preparation and the approved L4 run are separate notebook cells.
 
 The approved cell runs task 0, initial-state indices 0 and 1, with ten settling steps and no more
-than ten random-policy actions per episode. The policy uses a seeded CPU RNG and the protocol
+than thirty random-policy actions per episode. The policy uses a seeded CPU RNG and the protocol
 returns complete chunks. The runner uses the official predicate to distinguish goal, environment
 termination and smoke limit. The smoke is an environment and artifact check. The paired video
-output uses the fixed main camera and 20 fps H.264. Checks cover all source frames, stream
-metadata, frame count and a decoded frame. Both cameras are sent to the policy as raw RGB.
+output uses the fixed main camera, rotated 180° for upright 20 fps H.264 playback. The two
+protocol cameras remain unmodified raw RGB. Checks cover all source frames, stream metadata,
+frame count and the decoded first frame against the upright reference. Each MP4 has a decoded
+first-frame PNG for inspection. Thirty actions produce 31 frames including the initial view.
 
 Project paths relative to MyDrive:
 
@@ -19,7 +21,7 @@ Project paths relative to MyDrive:
   and `runtime.json` hold the verified, versioned environment cache.
 - `lingbot-vla-benchmark/runs/phase1-libero-spatial-smoke-v1/` holds
   `manifest.json`, `episodes.jsonl`, `smoke_timing.json`, `session_budget.json`,
-  `videos/<episode-id>.mp4` and resumable episode shard markers. The videos live beside their
+  `videos/<episode-id>.mp4`, `videos/<episode-id>.png` and resumable episode shard markers. The videos live beside their
   JSONL records so the store can validate them through a relative path on resume.
 
 Reserve 15 minutes for the first smoke. Plan 3 minutes for attaching, mounting and disconnecting,

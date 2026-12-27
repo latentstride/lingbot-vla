@@ -147,7 +147,9 @@ def test_video_rejects_black_flat_and_bad_shape(tmp_path):
 
 def test_video_codec_and_readback(tmp_path, monkeypatch):
     commands = []
-    rgb = bytes((12, 100, 213)) * (256 * 256)
+    raw = bytes((12, 100, 213)) * (256 * 128) + bytes((180, 20, 60)) * (256 * 128)
+    upright = raw[len(raw) // 2 :] + raw[: len(raw) // 2]
+    decoded_rgb = upright
 
     def run(args, **kwargs):
         commands.append(args)
@@ -162,16 +164,19 @@ def test_video_codec_and_readback(tmp_path, monkeypatch):
             }
             return SimpleNamespace(stdout=json.dumps({"streams": [stream]}))
         if "-movflags" in args:
-            assert kwargs["input"] == rgb and "20" in args and "libx264" in args
+            assert kwargs["input"] == upright and "20" in args and "libx264" in args
             Path(args[-1]).write_bytes(b"test MP4 bytes")
             return None
-        return SimpleNamespace(stdout=rgb)
+        return SimpleNamespace(stdout=decoded_rgb)
 
     monkeypatch.setattr(video.subprocess, "run", run)
     writer = video.VideoFrames()
-    writer.append(libero.camera_buffer(Pixels((12, 100, 213))))
+    writer.append(libero.Array("u8", (256, 256, 3), raw))
     assert writer.encode(tmp_path / "agentview.mp4") == digest(b"test MP4 bytes")
     assert [args[0] for args in commands] == ["ffmpeg", "ffprobe", "ffmpeg"]
+    decoded_rgb = raw
+    with pytest.raises(ValueError, match="upright"):
+        video.probe_video(tmp_path / "agentview.mp4", 1, reference=upright)
 
 
 def test_cli_smoke_real_protocol_with_fake_sim_and_video(tmp_path, monkeypatch, schema_validator):
@@ -183,7 +188,7 @@ def test_cli_smoke_real_protocol_with_fake_sim_and_video(tmp_path, monkeypatch, 
 
     class FakeVideo(video.VideoFrames):
         def encode(self, path):
-            assert len(self.frames) == 11
+            assert len(self.frames) == 31
             path.write_bytes(b"fake video")
             return digest(path.read_bytes())
 
@@ -196,7 +201,11 @@ def test_cli_smoke_real_protocol_with_fake_sim_and_video(tmp_path, monkeypatch, 
             return DeviceMemory(lambda: ("NVIDIA L4", next(values, 180.0)))
 
         return original(
-            *args, backend_factory=lambda _: backend, memory_factory=memory, video_factory=FakeVideo
+            *args,
+            backend_factory=lambda _: backend,
+            memory_factory=memory,
+            video_factory=FakeVideo,
+            preview_factory=lambda *_: b"mock png",
         )
 
     monkeypatch.setattr(smoke, "run_smoke", fake_run)
@@ -216,7 +225,7 @@ def test_cli_smoke_real_protocol_with_fake_sim_and_video(tmp_path, monkeypatch, 
     assert len(rows) == 2
     for row in rows:
         schema_validator("episode").validate(row)
-        assert (row["steps"], row["warmup_steps"]) == (10, 10)
+        assert (row["steps"], row["warmup_steps"]) == (30, 10)
         assert row["gpu_name"] == "NVIDIA L4"
         assert row["peak_vram_mb"] >= row["base_vram_mb"]
         assert row["termination_reason"] == "smoke_limit"
@@ -225,7 +234,11 @@ def test_cli_smoke_real_protocol_with_fake_sim_and_video(tmp_path, monkeypatch, 
     assert len(opened) == 2
     assert cli.main(args) == 0
     assert len(opened) == 2
-    assert json.loads((root / "smoke_timing.json").read_text())["new"] == 0
+    timing = json.loads((root / "smoke_timing.json").read_text())
+    assert timing["new"] == 0
+    assert len(timing["inspection_pngs"]) == 2
+    for entry in timing["inspection_pngs"]:
+        assert digest((root / entry["file"]).read_bytes()) == entry["sha256"]
 
 
 def test_offline_budget_and_notebook_clean():

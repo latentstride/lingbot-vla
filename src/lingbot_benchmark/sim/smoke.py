@@ -9,13 +9,13 @@ from pathlib import Path
 
 from ..config import EvalConfig
 from ..eval.episode import episode_key, run_sync_episode
-from ..eval.storage import EpisodeStore, atomic_write, identity, json_bytes
+from ..eval.storage import EpisodeStore, atomic_write, digest, identity, json_bytes
 from ..policies.random_policy import RandomPolicy
 from ..protocol import require
 from ..transport import PolicyClient, serve
 from .gpu import DeviceMemory, l4_sample
 from .libero import LiberoBackend
-from .video import VideoFrames
+from .video import VideoFrames, extract_png
 
 
 def validate_smoke(config):
@@ -29,7 +29,7 @@ def validate_smoke(config):
         and config.init_states in ((0,), (0, 1))
         and config.warmup_steps == 10
         and config.control_hz == 20
-        and 5 <= config.max_steps <= 10
+        and config.max_steps == 30
         and config.replan_steps == 5,
         "Use the Phase 1 LIBERO Spatial smoke configuration",
     )
@@ -60,6 +60,7 @@ def run_smoke(
     backend_factory=LiberoBackend.load,
     memory_factory=DeviceMemory,
     video_factory=VideoFrames,
+    preview_factory=extract_png,
 ):
     validate_smoke(config)
     start = time.monotonic()
@@ -110,14 +111,33 @@ def run_smoke(
                 with tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / "agentview.mp4"
                     video_hash = video.encode(path)
+                    preview = preview_factory(path, path.with_suffix(".png"))
+                    preview_path = output / "videos" / f"{record['episode_id']}.png"
+                    atomic_write(preview_path, preview)
+                    require(preview_path.read_bytes() == preview, "Saved inspection PNG mismatch")
                     saved = store.save(record, video=path.read_bytes())
                     require(saved["video_digest"] == video_hash, "Saved video digest mismatch")
     records = store.aggregate(episode_ids.values())
     require(len(records) == len(episode_ids), "Smoke output is incomplete")
+    previews = []
+    for record in records:
+        video_path = output / record["video_relpath"]
+        preview_path = video_path.with_suffix(".png")
+        if not preview_path.is_file():
+            with tempfile.TemporaryDirectory() as directory:
+                preview = preview_factory(video_path, Path(directory) / "frame.png")
+                atomic_write(preview_path, preview)
+        previews.append(
+            {
+                "file": str(preview_path.relative_to(output)),
+                "sha256": digest(preview_path.read_bytes()),
+            }
+        )
     timing = {
         "episodes": len(records),
         "new": len(pending),
         "steps": [record["steps"] for record in records],
+        "inspection_pngs": previews,
         "elapsed_seconds": time.monotonic() - start,
     }
     atomic_write(output / "smoke_timing.json", json_bytes(timing))

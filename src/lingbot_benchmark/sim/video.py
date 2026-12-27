@@ -5,7 +5,7 @@ import subprocess
 
 from ..eval.storage import digest
 from ..observations import rotate_rgb_180
-from ..protocol import require
+from ..protocol import Array, require
 
 FPS = 20
 FRAME_SHAPE = (256, 256, 3)
@@ -20,7 +20,7 @@ def check_frame(frame):
     )
 
 
-def probe_video(path, frame_count):
+def probe_video(path, frame_count, *, reference=None):
     result = subprocess.run(
         [
             "ffprobe",
@@ -72,10 +72,40 @@ def probe_video(path, frame_count):
         capture_output=True,
         timeout=30,
     )
-    from ..protocol import Array
-
     check_frame(Array("u8", FRAME_SHAPE, decoded.stdout))
+    if reference is not None:
+        error = sum(abs(a - b) for a, b in zip(decoded.stdout, reference)) / len(reference)
+        require(error <= 12, "Decoded MP4 frame does not match the upright source")
     return digest(path.read_bytes())
+
+
+def extract_png(path, destination):
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(path),
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            "-threads",
+            "1",
+            "-update",
+            "1",
+            str(destination),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    data = destination.read_bytes()
+    require(data.startswith(bytes.fromhex("89504e470d0a1a0a")), "Invalid MP4 inspection PNG")
+    return data
 
 
 class VideoFrames:
@@ -125,4 +155,4 @@ class VideoFrames:
             capture_output=True,
             timeout=30,
         )
-        return probe_video(path, len(self.frames))
+        return probe_video(path, len(self.frames), reference=self.frames[0])

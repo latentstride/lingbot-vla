@@ -6,7 +6,7 @@ minimum_states: 2
 seed: 7
 control_hz: 20
 warmup_steps: 10
-max_steps: 10
+max_steps: 30
 replan_steps: 5
 modes: [sync_chunk]
 delays_ms: [0]
