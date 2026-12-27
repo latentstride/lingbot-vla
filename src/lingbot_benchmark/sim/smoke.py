@@ -86,7 +86,8 @@ def run_smoke(
     pending = [index for index, key in episode_ids.items() if store.load(key) is None]
     if pending:
         backend = backend_factory(config)
-        with serve(policy) as port, PolicyClient(port) as client:
+        # EGL initialization and video export can outlast the server's idle timeout.
+        with serve(policy) as port, PolicyClient(port, keep_alive=False) as client:
             for index in pending:
                 video = video_factory()
                 with memory_factory() as memory, backend.open(0, index) as plant:

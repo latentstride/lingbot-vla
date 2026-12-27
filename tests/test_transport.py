@@ -10,12 +10,14 @@ from lingbot_benchmark.policies.mock import MockPolicy
 from lingbot_benchmark.transport import AsyncInference, PolicyClient, serve
 
 
-def test_http_replay_context_and_async(request_message):
-    with serve(MockPolicy()) as port, PolicyClient(port) as client:
+@pytest.mark.parametrize("keep_alive", [True, False])
+def test_http_replay_context_and_async(request_message, keep_alive):
+    with serve(MockPolicy()) as port, PolicyClient(port, keep_alive=keep_alive) as client:
         assert client.describe().chunk_len == 10
         with pytest.raises(ValueError, match="400"):
             client.predict(request_message)
         client.reset(EpisodeContext(request_message.episode_id, request_message.seed))
+        assert (client.connection.sock is not None) == keep_alive
         first = client.predict(request_message)
         assert client.predict(request_message) == first
         with pytest.raises(ValueError, match="400"):

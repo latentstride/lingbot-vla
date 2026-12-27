@@ -131,8 +131,9 @@ def serve(adapter):
 
 
 class PolicyClient:
-    def __init__(self, port, *, timeout=15):
+    def __init__(self, port, *, timeout=15, keep_alive=True):
         self.connection = HTTPConnection("127.0.0.1", port, timeout=timeout)
+        self.keep_alive = keep_alive
 
     def __enter__(self):
         return self
@@ -141,7 +142,10 @@ class PolicyClient:
         self.connection.close()
 
     def _call(self, method, path, data=None, content_type="application/json"):
-        self.connection.request(method, path, data, headers={"Content-Type": content_type})
+        headers = {"Content-Type": content_type}
+        if not self.keep_alive:
+            headers["Connection"] = "close"
+        self.connection.request(method, path, data, headers=headers)
         response = self.connection.getresponse()
         body = response.read(MAX_MESSAGE + 1)
         require(len(body) <= MAX_MESSAGE, "Response exceeds size limit")
