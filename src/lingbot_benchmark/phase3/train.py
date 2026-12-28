@@ -71,7 +71,7 @@ def train(args):
     import numpy as np
     import optax
     from flax import nnx
-    from flax.traverse_util import flatten_dict, unflatten_dict
+    from flax.traverse_util import flatten_dict
     from openpi import transforms
     from openpi.models import model
     from openpi.training import config
@@ -124,11 +124,23 @@ def train(args):
 
     with tracked_memory(args.gpu) as memory:
         started_load = time.monotonic()
+        delta = None
+        if prior:
+            delta, optimizer_leaves = load_step(
+                root / str(prior), read_receipt(root / str(prior), run), deadline
+            )
+            require(
+                all(
+                    value.dtype == np.float32 and np.isfinite(value).all()
+                    for value in delta.values()
+                ),
+                "Resumed trainable parameters must be finite FP32 values",
+            )
         original = model.restore_params(
             args.base / "params", restore_type=np.ndarray, dtype=jnp.bfloat16
         )
-        network, counts = merge_model(args.arm, original, training=True)
-        del original
+        network, counts = merge_model(args.arm, original, delta=delta, training=True)
+        del original, delta
         jax.block_until_ready(nnx.state(network))
         load_seconds = time.monotonic() - started_load
         network.train()
@@ -144,21 +156,17 @@ def train(args):
         tx = optax.chain(
             optax.clip_by_global_norm(1.0), optax.adamw(LEARNING_RATE, weight_decay=0.0)
         )
-        opt_state = tx.init(part)
         if prior:
-            params, opt = load_step(
-                root / str(prior), read_receipt(root / str(prior), run), deadline
-            )
-            expected = flatten_dict(part.to_pure_dict())
-            require(set(params) == set(expected), "Resumed trainable keys differ")
-            checked_values(list(expected.values()), [params[k] for k in expected])
-            checked_values(jax.tree.leaves(opt_state), opt)
-            part.replace_by_pure_dict(unflatten_dict(jax.tree.map(jnp.asarray, params)))
-            parameters = nnx.State.merge(parameters, part)
+            # Derive the optimizer layout without materializing zero moments on the device.
+            layout = jax.eval_shape(tx.init, part)
+            checked_values(jax.tree.leaves(layout), optimizer_leaves)
             opt_state = jax.tree.unflatten(
-                jax.tree.structure(opt_state), list(map(jnp.asarray, opt))
+                jax.tree.structure(layout), list(map(jnp.asarray, optimizer_leaves))
             )
-            del params, opt
+            del optimizer_leaves
+        else:
+            opt_state = tx.init(part)
+        del part
         require(
             all(v.dtype == jnp.bfloat16 for v in jax.tree.leaves(parameters.filter(freeze_filter))),
             "Frozen parameters must use BF16",
