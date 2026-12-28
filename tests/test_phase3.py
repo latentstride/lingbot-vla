@@ -186,6 +186,19 @@ def test_phase3_staged_budget_and_clean_notebook(monkeypatch):
         1.64,
     )
     assert 0.04 + budget.cu(seconds + 50, rate) == pytest.approx(2.0)
+    for stage, limit in (("train_formal", 5.0), ("evaluate_formal", 7.0)):
+        formal = {
+            **settings,
+            "rate": 2.73,
+            "minutes": 180.0,
+            "stage_meter_used_cu": 0.75,
+        }
+        _, rate, seconds = budget.reserve(stage, formal, 0)
+        assert 0.75 + budget.cu(seconds + 50, rate) == pytest.approx(limit)
+        with pytest.raises(ValueError, match="earlier spend"):
+            budget.reserve(stage, {**formal, "stage_meter_used_cu": None}, 0)
+        with pytest.raises(ValueError, match="hourly rate"):
+            budget.reserve(stage, {**formal, "rate": 2.74}, 0)
     source = json.loads((REPO / "notebooks/03_phase3_ood_peft.ipynb").read_text())
     code = [cell for cell in source["cells"] if cell["cell_type"] == "code"]
     for cell in code:
@@ -261,3 +274,48 @@ def test_phase3_gpu_admission(monkeypatch):
     result.stdout += result.stdout
     with pytest.raises(ValueError, match="exactly one"):
         controller.training_inventory(allow_l4=True)
+
+
+def test_formal_admission_keeps_approved_smoke_checkpoint_identity(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    controller = import_module("phase3_colab")
+    monkeypatch.setattr(controller, "revision", lambda repo: "formal-revision")
+
+    def write(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+        return controller.file_hash(path)
+
+    project = tmp_path / "drive"
+    report = project / controller.REPORTS
+    smoke = controller.REVIEWED_SMOKE_REVISION
+    arms = {}
+    for arm in controller.ARMS:
+        run = {"revision": smoke, "arm": arm}
+        arms[arm] = {"run": run, "checkpoint_reloaded": True}
+        root = project / controller.CHECKPOINTS / arm
+        write(root / "trained-10.json", arms[arm])
+        write(root / "10/complete.json", {"step": 10, "run": run})
+    gate = {
+        "revision": smoke,
+        "arms": arms,
+        "admissible_optimizer_steps": [200],
+        "dataset_sha256": write(project / controller.DATA / "dataset_ready.json", {}),
+        "ood_sha256": controller.file_hash(REPO / "configs/eval/spatial_ood.yaml"),
+        "baseline_sha256": write(report / "baseline_pi05.json", {}),
+        "estimates": [{"optimizer_steps_per_arm": 200, "training_seconds": 3600}],
+        "hot_step_p95_seconds": dict.fromkeys(controller.ARMS, 1),
+    }
+    settings = {
+        "stage31_sha256": write(report / "stage31_gate.json", gate),
+        "formal_steps": 200,
+        "rate": 2.73,
+    }
+    receipt = {"reserved_seconds": 3600, "prior_cu": 3.0}
+    assert controller.formal_admission(REPO, project, settings, "train_formal", receipt) == (
+        200,
+        smoke,
+    )
+    write(project / controller.CHECKPOINTS / "vlm_lora/10/complete.json", {"run": {}})
+    with pytest.raises(ValueError, match="Checkpoint ancestry"):
+        controller.formal_admission(REPO, project, settings, "train_formal", receipt)

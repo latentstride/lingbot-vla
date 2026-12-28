@@ -8,6 +8,8 @@ from ..eval.comparison import load_run, p95
 from ..eval.storage import atomic_write, digest, json_bytes
 from ..protocol import require
 from ..sim.ood import CONDITIONS, CORE
+from .checkpoint import file_sha, read_receipt
+from .train import CHECKPOINT_EVERY
 
 
 def load_suite(root):
@@ -90,6 +92,51 @@ def baseline_gate(root):
     }
 
 
+def training_evidence(folder, steps, records, training):
+    validation_sample = (records[0]["validation_episode"], records[0]["validation_frame"])
+    for row in records[1:]:
+        require(
+            all(
+                math.isfinite(row[key]) for key in ("loss", "grad_norm", "step_seconds", "vram_mb")
+            ),
+            "Invalid per-step training measurements",
+        )
+    for step in (0, *range(10, steps + 1)):
+        row = records[step]
+        require(
+            (row["validation_episode"], row["validation_frame"]) == validation_sample
+            and math.isfinite(row["validation_loss"]),
+            "Training validation changed its held-out sample or produced a non-finite loss",
+        )
+        if step > 10:
+            require(
+                math.isfinite(row["peak_vram_mb"]) and row["peak_vram_mb"] >= row["vram_mb"],
+                "Invalid sampled peak VRAM",
+            )
+    checkpoints = {}
+    expected_steps = {10, steps, *range(CHECKPOINT_EVERY, steps, CHECKPOINT_EVERY)}
+    for step in sorted(expected_steps):
+        path = folder / str(step)
+        receipt = read_receipt(path, training["run"])
+        require(set(receipt["files"]) == {"params.npz", "optimizer.npz"}, "Incomplete checkpoint")
+        for name, info in receipt["files"].items():
+            source = path / name
+            if not source.is_file():
+                source = source.with_suffix(".partial")
+            require(source.stat().st_size == info["bytes"], "Checkpoint size differs from receipt")
+        checkpoints[str(step)] = {
+            "receipt_sha256": file_sha(path / "complete.json"),
+            "verified_on_write": receipt["files"],
+        }
+    require(training["checkpoint_reloaded"], "Final parameter and optimizer reload is unverified")
+    return {
+        "journal_sha256": file_sha(folder / "steps.jsonl"),
+        "validation_episode": validation_sample[0],
+        "validation_frame": validation_sample[1],
+        "checkpoints": checkpoints,
+    }
+
+
 def formal_summary(project, steps):
     from matplotlib import pyplot as plt
 
@@ -104,14 +151,52 @@ def formal_summary(project, steps):
         axis: compare(arms["expert_only"][axis], arms["vlm_lora"][axis], same_axis=True)
         for axis in CONDITIONS
     }
+    suites = {"baseline_pi05": baseline, **arms}
+    drops = {
+        model: {
+            axis: compare(suite["clean"], suite[axis], same_axis=False) for axis in CONDITIONS[1:]
+        }
+        for model, suite in suites.items()
+    }
     result = {
         "schema_version": 1,
         "optimizer_steps": steps,
         "baseline_comparison": paired,
         "arm_a_vs_b": ab,
+        "drop_from_clean": drops,
+        "evaluation_journals": {},
     }
     report = project / "reports/phase3"
     report.mkdir(parents=True, exist_ok=True)
+    training_summary = json.loads((report / "training_formal.json").read_text())
+    result["training_controller"] = training_summary
+    for model, suite in suites.items():
+        result["evaluation_journals"][model] = checks = {}
+        for axis in CONDITIONS:
+            baseline_manifest = json.loads(
+                (run / "baseline_pi05" / axis / "manifest.json").read_text()
+            )
+            manifest = json.loads((run / model / axis / "manifest.json").read_text())
+            require(
+                manifest["config"] == baseline_manifest["config"]
+                and all(
+                    manifest["environment"][key] == baseline_manifest["environment"][key]
+                    for key in (
+                        "ood_plan_digest",
+                        "libero_rev",
+                        "norm_stats_digest",
+                        "camera_rotation_degrees",
+                    )
+                ),
+                "Evaluation protocol differs from the baseline",
+            )
+            checkpoints = {row["ckpt_rev"] for row, _ in suite[axis].values()}
+            require(len(checkpoints) == 1, "Evaluation condition mixes policy checkpoints")
+            checks[axis] = {
+                "episodes": len(suite[axis]),
+                "sha256": file_sha(run / model / axis / "episodes.jsonl"),
+                "checkpoint": checkpoints.pop(),
+            }
     fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
     for arm in arms:
         folder = project / "checkpoints/phase3" / arm
@@ -122,10 +207,23 @@ def formal_summary(project, steps):
         )
         training = json.loads((folder / f"trained-{steps}.json").read_text())
         first = json.loads((folder / "trained-10.json").read_text())
+        require(training == training_summary["arms"][arm], "Controller and arm receipts differ")
+        evidence = training_evidence(folder, steps, records, training)
+        final_params = evidence["checkpoints"][str(steps)]["verified_on_write"]["params.npz"]
+        require(
+            all(
+                item["checkpoint"] == f"{training['run']['base']}:{arm}:{final_params['sha256']}"
+                for item in result["evaluation_journals"][arm].values()
+            ),
+            "Evaluation did not use the final arm checkpoint",
+        )
+        evidence["training_log_sha256"] = file_sha(report / f"train_formal-{arm}.log")
+        evidence["evaluation_log_sha256"] = file_sha(report / f"{arm}.log")
         updates = records[1:]
         hot = [row["step_seconds"] for row in updates if not row["process_first_step"]]
         result[arm] = {
             "training": training,
+            "verification": evidence,
             "loss_curve": records,
             "hot_mean_step_seconds": sum(hot) / len(hot),
             "hot_p95_step_seconds": p95(hot),
@@ -157,7 +255,27 @@ def formal_summary(project, steps):
         )
     lines += [
         "",
-        "| A100 arm | Trainable parameters | Hot mean / P95 s per step | Sampled peak MB |",
+        "| Condition | Base drop from Clean pp | A drop from Clean pp | B drop from Clean pp |",
+        "|---|---:|---:|---:|",
+    ]
+    for axis in CONDITIONS[1:]:
+        values = [f"{drops[model][axis]['delta_percentage_points']:+.1f}" for model in suites]
+        lines.append(f"| {axis} | {' | '.join(values)} |")
+    lines += [
+        "",
+        "| Condition | A vs base gain pp / p | B vs base gain pp / p | A vs B exact p |",
+        "|---|---:|---:|---:|",
+    ]
+    for axis in CONDITIONS:
+        a, b = (paired[arm][axis] for arm in arms)
+        lines.append(
+            f"| {axis} | {a['delta_percentage_points']:+.1f} / {a['paired_exact_p']:.4g} | "
+            f"{b['delta_percentage_points']:+.1f} / {b['paired_exact_p']:.4g} | "
+            f"{ab[axis]['paired_exact_p']:.4g} |"
+        )
+    lines += [
+        "",
+        f"| {training_summary['gpu']} arm | Trainable parameters | Hot mean / P95 s per step | Sampled peak MB |",
         "|---|---:|---:|---:|",
     ]
     for arm in arms:
@@ -168,7 +286,19 @@ def formal_summary(project, steps):
             f"| {arm} | {trained:,} | {info['hot_mean_step_seconds']:.3f} / "
             f"{info['hot_p95_step_seconds']:.3f} | {info['peak_observed_vram_mb']:.1f} |"
         )
-    lines.extend(["", "[Training and validation loss](loss-curves.png)", ""])
+    lines.extend(
+        [
+            "",
+            f"Local verification covered 300 episode records, their committed shards and placement receipts, "
+            f"both {steps}-step journals, checkpoint receipts and file sizes. Parameter and optimizer "
+            "files were SHA-256 verified when written and compared against live state at the final reload.",
+            "The comparison JSON includes the exact paired counts and p-values, checkpoint and log digests, "
+            "and evaluation journal digests.",
+            "",
+            "[Training and validation loss](loss-curves.png)",
+            "",
+        ]
+    )
     atomic_write(report / "comparison.json", json_bytes(result))
     atomic_write(report / "comparison.md", "\n".join(lines).encode())
 

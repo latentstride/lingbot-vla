@@ -11,13 +11,15 @@ STAGES = STAGE31 + STAGE32
 LIMIT31 = 8.0
 LIMIT = 35.0
 SMOKE_SESSION_LIMIT = 2.0
+FORMAL_STAGE_LIMITS = {"train_formal": 5.0, "evaluate_formal": 7.0}
+SESSION_LIMITS = {"train_smoke": SMOKE_SESSION_LIMIT, **FORMAL_STAGE_LIMITS}
 RATE_LIMITS = {
     "cpu": 0.10,
     "baseline_pi05": 3.0,
     "baseline_lingbot": 3.0,
     "train_smoke": 13.50,
-    "train_formal": 10.0,
-    "evaluate_formal": 3.0,
+    "train_formal": 2.73,
+    "evaluate_formal": 2.73,
 }
 
 
@@ -37,21 +39,19 @@ def reserve(stage, settings, prior):
     spent = max(meter, prior)
     cap = LIMIT31 if stage in STAGE31 else LIMIT
     seconds = min(minutes * 60, (cap - spent) * 3600 / rate)
-    if stage == "train_smoke":
+    if stage in SESSION_LIMITS:
         started = settings.get("session_started_epoch")
-        earlier = settings.get("session_cu_before_training", 0.0)
-        if (
-            not finite(started, positive=True)
-            or not finite(earlier)
-            or earlier >= SMOKE_SESSION_LIMIT
-        ):
-            raise ValueError(
-                "Enter the connection request time and prior spend for this smoke attempt"
-            )
+        if stage == "train_smoke":
+            earlier = settings.get("session_cu_before_training", 0.0)
+        else:
+            earlier = settings.get("stage_meter_used_cu")
+        limit = SESSION_LIMITS[stage]
+        if not finite(started, positive=True) or not finite(earlier) or earlier >= limit:
+            raise ValueError("Enter the connection request time and earlier spend for this stage")
         elapsed = time.time() - started
         if elapsed < 0:
-            raise ValueError("The smoke connection timestamp is in the future")
-        seconds = min(seconds, (SMOKE_SESSION_LIMIT - earlier) * 3600 / rate - elapsed)
+            raise ValueError("The connection timestamp is in the future")
+        seconds = min(seconds, (limit - earlier) * 3600 / rate - elapsed)
     if seconds <= ATTACH_RELEASE_SECONDS:
         raise ValueError("Phase 3 budget cannot cover the compute session and teardown")
     return spent, rate, seconds

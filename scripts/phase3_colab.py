@@ -48,6 +48,7 @@ BASE_ID = "gcs-assets-sha256:b05062d6ce5445b25c6b069b70b6e6b376edb6f0e59830f2006
 # The hardware-only smoke revision reuses these reviewed Stage 3.1A/B artifacts.
 REVIEWED_CPU = "8fa10e87ab2aeaa9b31615e3ecf66a98e45ab2bd1791a0569f6d89acdd29b170"
 REVIEWED_BASELINE = "f312a079295c83d6e3a0866e93f5c51c025aff86e462e63bf65a2ade680ef19e"
+REVIEWED_SMOKE_REVISION = "ad2d37dd057cd9c7bfe09aa71e1ae9cce1610b15"
 
 
 def read(path):
@@ -270,25 +271,32 @@ def l4_eval(repo, project, work, deadline, stage, receipt, steps):
     restore_runtime(repo, project, model, work, deadline)
     restore_assets(repo, project, model, deadline)
     context = env, lock, baseline
-    report_env = dict(environment(repo, model), MPLBACKEND="Agg")
-    report_command = [runtime_python(model), "-m", "lingbot_benchmark.phase3.report"]
     if stage == "evaluate_formal":
+        training = read(project / REPORTS / "training_formal.json")
         for arm in ARMS:
             checkpoint = project / CHECKPOINTS / arm / str(steps)
-            arm_run = read(checkpoint / "complete.json")["run"]
-            if arm_run["revision"] != revision(repo) or arm_run["arm"] != arm:
+            complete = read(checkpoint / "complete.json")
+            arm_run = complete["run"]
+            if (
+                complete["step"] != steps
+                or arm_run["arm"] != arm
+                or arm_run != training["arms"][arm]["run"]
+            ):
                 raise ValueError("Formal evaluation checkpoint does not match the approved arm")
             eval_policy(repo, project, work, deadline, context, arm, model, checkpoint)
-        command(
-            [*report_command, "formal", project, "--steps", steps],
-            env=report_env,
-            timeout=left(deadline),
-        )
     else:
         eval_policy(repo, project, work, deadline, context, stage, model)
         command(
-            [*report_command, "baseline", project, "--label", stage],
-            env=report_env,
+            [
+                runtime_python(model),
+                "-m",
+                "lingbot_benchmark.phase3.report",
+                "baseline",
+                project,
+                "--label",
+                stage,
+            ],
+            env=environment(repo, model),
             timeout=left(deadline),
         )
         summary = project / REPORTS / f"{stage}.json"
@@ -353,7 +361,7 @@ def smoke_metrics(journals):
     return metrics
 
 
-def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
+def train_arms(repo, project, work, deadline, stage, settings, receipt, steps, run_revision):
     drive_free = 110_000_000_000 if stage == "train_formal" else 30_000_000_000
     if (
         shutil.disk_usage(project).free < drive_free
@@ -361,7 +369,9 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
     ):
         raise OSError("Insufficient space for optimizer and parameter checkpoint staging")
     smoke = stage == "train_smoke"
-    name, capacity, baseline = training_inventory(allow_l4=smoke)
+    name, capacity, baseline = training_inventory(allow_l4=True)
+    if not smoke and name not in ("NVIDIA L4", "L4"):
+        raise ValueError("Formal training requires the approved single L4")
     if name in ("NVIDIA L4", "L4") and receipt["rate"] > 2.73:
         raise ValueError("The observed L4 training rate exceeds 2.73 CU/h")
     if baseline > 32 or gpu_clients():
@@ -376,7 +386,7 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
         gate = read(project / REPORTS / "stage31_gate.json")
         minimum = 1.15 * max(row["peak_vram_mb"] for row in gate["arms"].values())
         if capacity < minimum:
-            raise ValueError("This A100 lacks the measured smoke headroom")
+            raise ValueError("This GPU lacks the measured smoke headroom")
     print(f"Training GPU: {name}, {capacity:.2f} MB, {receipt['rate']:.2f} CU/h", flush=True)
     setup_start = time.monotonic()
     restore_runtime(repo, project, "pi05", work, deadline)
@@ -404,7 +414,7 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
                     "--output",
                     root,
                     "--revision",
-                    revision(repo),
+                    run_revision,
                     "--base-identity",
                     BASE_ID,
                     "--deadline",
@@ -418,14 +428,15 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
                 stderr=subprocess.STDOUT,
             )
         end = min(deadline, time.monotonic() + 30)
-        while gpu_clients() or training_inventory(allow_l4=smoke)[2] > baseline + 32:
+        while gpu_clients() or training_inventory(allow_l4=True)[2] > baseline + 32:
             if time.monotonic() >= end:
                 raise RuntimeError("GPU did not return to its process/memory baseline")
             time.sleep(0.5)
-        memory[arm] = training_inventory(allow_l4=smoke)[2]
+        memory[arm] = training_inventory(allow_l4=True)[2]
     arms = {arm: read(root / arm / f"trained-{steps}.json") for arm in ARMS}
     result = {
         "revision": revision(repo),
+        "checkpoint_revision": run_revision,
         "steps": steps,
         "arms": arms,
         "gpu": name,
@@ -464,7 +475,7 @@ def formal_admission(repo, project, settings, stage, receipt):
     gate = read(gate_path)
     steps = settings.get("formal_steps")
     if (
-        gate["revision"] != revision(repo)
+        gate["revision"] not in (revision(repo), REVIEWED_SMOKE_REVISION)
         or steps not in gate["admissible_optimizer_steps"]
         or gate["dataset_sha256"] != file_hash(project / DATA / "dataset_ready.json")
         or gate["ood_sha256"] != file_hash(repo / "configs/eval/spatial_ood.yaml")
@@ -480,6 +491,14 @@ def formal_admission(repo, project, settings, stage, receipt):
         by_arm = {}
         for arm in ARMS:
             checkpoints = project / CHECKPOINTS / arm
+            smoke_run = gate["arms"][arm]["run"]
+            if (
+                smoke_run["revision"] != gate["revision"]
+                or smoke_run["arm"] != arm
+                or read(checkpoints / "trained-10.json") != gate["arms"][arm]
+                or read(checkpoints / "10/complete.json")["run"] != smoke_run
+            ):
+                raise ValueError("Checkpoint ancestry differs from the approved smoke run")
             completed = [int(path.parent.name) for path in checkpoints.glob("*/complete.json")]
             by_arm[arm] = max(completed, default=0)
             if not 10 <= by_arm[arm] <= steps:
@@ -492,14 +511,23 @@ def formal_admission(repo, project, settings, stage, receipt):
         seconds -= 1.25 * reclaimed
     else:
         prior = read(project / REPORTS / "training_formal.json")
-        if prior["steps"] != steps or prior["revision"] != revision(repo):
+        if (
+            prior["steps"] != steps
+            or prior["revision"] != revision(repo)
+            or prior["checkpoint_revision"] != gate["revision"]
+            or any(
+                prior["arms"][arm]["run"] != gate["arms"][arm]["run"]
+                or not prior["arms"][arm]["checkpoint_reloaded"]
+                for arm in ARMS
+            )
+        ):
             raise ValueError("Formal arms have not both completed the approved training")
     adjusted = seconds * settings["rate"] / 3600
     if receipt["reserved_seconds"] < seconds or adjusted + receipt["prior_cu"] > 35:
         raise ValueError(
             "Current live rate and remaining budget cannot support the approved formal stage"
         )
-    return steps
+    return steps, gate["revision"]
 
 
 def main():
@@ -526,10 +554,10 @@ def main():
         with budget(args.project, cfg, args.stage) as (deadline, receipt):
             if args.stage != "cpu":
                 require_cpu(args.repo, args.project)
-            steps = (
+            steps, run_revision = (
                 formal_admission(args.repo, args.project, cfg, args.stage, receipt)
                 if args.stage.endswith("formal")
-                else 10
+                else (10, cfg["revision"])
             )
             with tempfile.TemporaryDirectory(prefix="phase3-") as work:
                 if args.stage == "cpu":
@@ -544,6 +572,7 @@ def main():
                         cfg,
                         receipt,
                         steps,
+                        run_revision,
                     )
                 else:
                     l4_eval(

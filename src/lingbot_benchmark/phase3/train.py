@@ -235,8 +235,10 @@ def train(args):
                     "vram_mb": training_memory(args.gpu)[1],
                 }
                 checkpoint = step % CHECKPOINT_EVERY == 0 or step == args.steps
-                if checkpoint:
+                if checkpoint or args.steps > 10:
                     row.update(held_out(parameters))
+                if args.steps > 10:
+                    row["peak_vram_mb"] = max(memory.peak_mb, row["vram_mb"])
                 record(log, row)
                 if checkpoint:
                     started_save = time.monotonic()
