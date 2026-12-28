@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import json
+from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from lingbot_benchmark.phase3.checkpoint import completed_steps, put, reopen_journal, verify
+from lingbot_benchmark.phase3.data import HELD_OUT_TASKS, TRAIN_TASKS, plan_split
+from lingbot_benchmark.phase3.peft import parameter_group, trainable
+from lingbot_benchmark.phase3.report import compare
+from lingbot_benchmark.sim.ood import CONDITIONS, candidates, condition_seed, load_ood, move_object
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def write_lines(path, rows):
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def test_locked_ood_plan_and_disjoint_demo_split(tmp_path):
+    plan = load_ood(REPO / "configs/eval/spatial_ood.yaml")
+    assert len(CONDITIONS) == 4
+    seeds = {
+        condition_seed(plan, axis, task, init)
+        for axis in CONDITIONS
+        for task in plan["eval"]["task_ids"]
+        for init in plan["eval"]["init_states"]
+    }
+    assert len(seeds) == 100
+    draws = list(candidates(7, (0.08, 0.13), 64))
+    assert draws == list(candidates(7, (0.08, 0.13), 64))
+    (tmp_path / "info.json").write_text(
+        json.dumps(
+            {
+                "codebase_version": "v2.0",
+                "fps": 10,
+                "chunks_size": 1000,
+                "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+            }
+        )
+    )
+    tasks = TRAIN_TASKS + HELD_OUT_TASKS
+    write_lines(tmp_path / "tasks.jsonl", [{"task": str(t), "task_index": t} for t in tasks])
+    write_lines(
+        tmp_path / "episodes.jsonl",
+        [
+            {"episode_index": n, "length": 110, "tasks": [str(t)]}
+            for n, t in enumerate(t for task in tasks for t in [task] * 35)
+        ],
+    )
+    split = plan_split(tmp_path)
+    assert len(split["train"]) == 120 and len(split["validation"]) == 30
+    assert {r["task"] for r in split["train"] + split["validation"]} == set(TRAIN_TASKS)
+    assert not (
+        {r["episode"] for r in split["train"]} & {r["episode"] for r in split["validation"]}
+    )
+    assert split == plan_split(tmp_path)
+
+
+def test_ood_candidate_is_rejected_on_contact_or_initial_success():
+    pose = [0.0, 0.0, 0.9, 1.0, 0.0, 0.0, 0.0]
+    sim_data = SimpleNamespace(
+        geom_xpos=[[0.0, 0.0, 0.9]],
+        ncon=0,
+        contact=[],
+        get_joint_qpos=lambda _: pose,
+        set_joint_qpos=lambda _, value: pose.__setitem__(slice(None), value),
+    )
+    sim = SimpleNamespace(
+        model=SimpleNamespace(
+            geom_name2id=lambda _: 0,
+            geom_size=[[0.5, 0.5, 0.025]],
+            geom_bodyid=[0, 1, 2],
+            body_parentid=[0, 0, 0],
+        ),
+        data=sim_data,
+        forward=lambda: None,
+    )
+    env = SimpleNamespace(
+        sim=sim,
+        check_success=lambda: False,
+        env=SimpleNamespace(
+            obj_body_id={"plate_1": 1}, objects_dict={"plate_1": SimpleNamespace(joints=["joint"])}
+        ),
+    )
+    params = {"radius_m": [0.08, 0.13], "footprint_m": 0.09}
+    safety = {"edge_margin_m": 0.02, "penetration_tolerance_m": 0.001, "trials": 64}
+    evidence = move_object(env, "plate_1", params, safety, 7)
+    assert pose[:2] == evidence["delta_xy_m"] and pose[2:] == [0.9, 1.0, 0.0, 0.0, 0.0]
+    saved = pose.copy()
+    env.check_success = lambda: True
+    with pytest.raises(ValueError, match="No legal"):
+        move_object(env, "plate_1", params, safety, 7)
+    assert pose == saved
+    env.check_success = lambda: False
+    sim_data.ncon = 1
+    sim_data.contact = [SimpleNamespace(geom1=1, geom2=2, dist=-0.003)]
+    with pytest.raises(ValueError, match="No legal"):
+        move_object(env, "plate_1", params, safety, 7)
+    assert pose == saved
+
+
+def test_peft_scope_is_explicit_and_frozen_vision_for_both_arms():
+    vision = ("PaliGemma", "img", "encoder", "kernel")
+    lora = ("PaliGemma", "llm", "layers", "attn", "q_einsum", "lora_a")
+    expert = ("PaliGemma", "llm", "layers", "attn", "kv_einsum_1", "w")
+    main = ("PaliGemma", "llm", "layers", "attn", "kv_einsum", "w")
+    head = ("action_in_proj", "kernel")
+    assert [parameter_group(p) for p in (vision, lora, expert, main, head)] == [
+        "frozen",
+        "vlm_lora",
+        "action_expert",
+        "frozen",
+        "action_head",
+    ]
+    assert all(trainable("vlm_lora", p) for p in (lora, expert, head))
+    assert [trainable("expert_only", p) for p in (vision, lora, expert, main, head)] == [
+        False,
+        False,
+        True,
+        False,
+        True,
+    ]
+
+
+def test_checkpoint_integrity_and_rollback_of_uncommitted_journal(tmp_path):
+    journal = tmp_path / "steps.jsonl"
+    write_lines(journal, [{"step": i, "loss": 0.3} for i in range(1, 4)])
+    with journal.open("ab") as stream:
+        stream.write(b'{"step":4')
+    reopen_journal(journal, 2)
+    assert [json.loads(row)["step"] for row in journal.read_text().splitlines()] == [1, 2]
+    source = tmp_path / "sample.npz"
+    source.write_bytes(b"small controlled checkpoint")
+    dest = tmp_path / "arm" / "2" / "params.npz"
+    proof = put(source, dest, lambda: None)
+    verify(dest, proof, lambda: None)
+    assert completed_steps(tmp_path / "arm") == []
+    (dest.parent / "complete.json").write_text("{}")
+    assert completed_steps(tmp_path / "arm") == [2]
+    dest.write_bytes(b"x" * proof["bytes"])
+    with pytest.raises(ValueError, match="Invalid checkpoint"):
+        verify(dest, proof, lambda: None)
+
+
+def test_paired_ood_comparison_rejects_mismatched_perturbations():
+    row = {"success": True, "seed": 7, "bddl_digest": "d", "init_state_digest": "i"}
+    a = {(0, 0): (row, "receipt")}
+    b = {(0, 0): ({**row, "success": False}, "receipt")}
+    assert compare(a, b, same_axis=True)["discordant_losses"] == 1
+    b[0, 0] = row, "different"
+    with pytest.raises(ValueError, match="Different perturbations"):
+        compare(a, b, same_axis=True)
+
+
+def test_phase3_staged_budget_and_clean_notebook(monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    budget = import_module("phase3_budget")
+    settings = {"rate": 10.0, "minutes": 30.0, "phase3_meter_used_cu": 7.0}
+    prior, rate, seconds = budget.reserve("train_smoke", settings, 6.0)
+    assert prior == 7 and budget.cu(seconds, rate) == pytest.approx(1)
+    with pytest.raises(ValueError, match="hourly rate"):
+        budget.reserve("train_smoke", {**settings, "rate": 10.01}, 0)
+    with pytest.raises(ValueError, match="teardown"):
+        budget.reserve("train_smoke", settings, 7.5)
+    source = json.loads((REPO / "notebooks/03_phase3_ood_peft.ipynb").read_text())
+    code = [cell for cell in source["cells"] if cell["cell_type"] == "code"]
+    for cell in code:
+        compile("".join(cell["source"]), cell["id"], "exec")
+        assert cell["execution_count"] is None and cell["outputs"] == []
+    assert len([cell for cell in code if "_APPROVED = False" in "".join(cell["source"])]) == len(
+        budget.STAGES
+    )

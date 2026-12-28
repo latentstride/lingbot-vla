@@ -18,6 +18,11 @@ from .sim.smoke import environment_manifest
 from .transport import PolicyClient, serve
 
 
+def check_policy_deadline(deadline):
+    if not deadline or time.monotonic() >= deadline:
+        raise TimeoutError("Phase 3 policy restore deadline reached")
+
+
 def policy(args):
     spec = model_config(args.repo, args.model)
 
@@ -27,7 +32,27 @@ def policy(args):
     if args.model == "pi05":
         from .policies.openpi import OpenPiPolicyAdapter
 
-        adapter = OpenPiPolicyAdapter(spec, args.weights, sample_memory)
+        peft = None
+        if getattr(args, "peft_dir", None) is not None:
+            from .phase3.checkpoint import load_step
+
+            receipt = json.loads((args.peft_dir / "complete.json").read_text())
+            require(
+                receipt["run"]["base"] == spec["ckpt_rev"],
+                "PEFT source is not the approved OpenPI base",
+            )
+            arm = receipt["run"]["arm"]
+            (delta,) = load_step(
+                args.peft_dir,
+                receipt,
+                lambda: check_policy_deadline(args.peft_deadline),
+                optimizer=False,
+            )
+            spec["ckpt_rev"] = (
+                f"{spec['ckpt_rev']}:{arm}:{receipt['files']['params.npz']['sha256']}"
+            )
+            peft = arm, delta
+        adapter = OpenPiPolicyAdapter(spec, args.weights, sample_memory, peft=peft)
     else:
         from .policies.lingbot import LingBotPolicyAdapter
 
@@ -66,7 +91,8 @@ def benchmark(args):
     require(
         ready["model"] == args.model
         and ready["strict_load"] is True
-        and ready["capabilities"]["ckpt_rev"] == spec["ckpt_rev"],
+        and ready["capabilities"]["ckpt_rev"]
+        == (getattr(args, "expected_checkpoint", None) or spec["ckpt_rev"]),
         "Policy startup receipt does not match the selected checkpoint",
     )
     write_libero_config(args.libero_source, args.libero_config, args.datasets)
@@ -93,6 +119,19 @@ def benchmark(args):
         / ("spatial_phase2_smoke.yaml" if args.smoke else "spatial_core.yaml")
     )
     config = benchmark_config(path, smoke=args.smoke, states=args.states)
+    backend = {}
+    if getattr(args, "ood_plan", None) is not None:
+        from .sim.ood import OODBackend, load_ood, ood_config
+
+        plan = load_ood(args.ood_plan)
+        config = ood_config(plan)
+        require(args.ood_condition in plan["conditions"], "Unknown OOD condition")
+        environment.update(
+            ood_condition=args.ood_condition, ood_plan_digest=digest(args.ood_plan.read_bytes())
+        )
+        backend["backend_factory"] = lambda cfg: OODBackend(
+            cfg, plan, args.ood_condition, args.output / "placements"
+        )
 
     def check_deadline():
         if time.monotonic() >= args.deadline:
@@ -101,7 +140,13 @@ def benchmark(args):
     with PolicyClient(ready["port"], keep_alive=False, timeout=300) as client:
         require(vars(client.describe()) == ready["capabilities"], "Policy health identity changed")
         run_benchmark(
-            client, config, args.output, environment, git_revision(), check_deadline=check_deadline
+            client,
+            config,
+            args.output,
+            environment,
+            git_revision(),
+            check_deadline=check_deadline,
+            **backend,
         )
 
 
@@ -115,6 +160,8 @@ def main():
     for name in ("repo", "weights", "processor", "vladrop", "ready"):
         server.add_argument(f"--{name}", type=Path, required=True)
     server.add_argument("--export-config", type=Path)
+    server.add_argument("--peft-dir", type=Path)
+    server.add_argument("--peft-deadline", type=float)
     sim = commands.add_parser("benchmark")
     sim.set_defaults(function=benchmark)
     for name in ("repo", "ready", "libero-source", "libero-config", "datasets", "output"):
@@ -124,6 +171,9 @@ def main():
     sim.add_argument("--deadline", type=float, required=True)
     sim.add_argument("--states", type=int, default=5)
     sim.add_argument("--smoke", action="store_true")
+    sim.add_argument("--ood-plan", type=Path)
+    sim.add_argument("--ood-condition")
+    sim.add_argument("--expected-checkpoint")
     for action in (server, sim):
         action.add_argument("--model", choices=MODEL_FILES, required=True)
     report = commands.add_parser("summary")

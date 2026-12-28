@@ -64,6 +64,7 @@ class LiberoEpisode:
         self.init_state_digest = init_state_digest
         self.config = config
         self.warmup_steps = config.warmup_steps
+        self.reset_hook = None
 
     def __enter__(self):
         return self
@@ -78,6 +79,8 @@ class LiberoEpisode:
         for _ in range(self.config.warmup_steps):
             raw, _, done, _ = self.env.step(list(NOOP))
             require(not done, "LIBERO terminated during initialization")
+        if self.reset_hook is not None:
+            raw = self.reset_hook(self.env, raw)
         return read_observation(raw)
 
     def step(self, action):

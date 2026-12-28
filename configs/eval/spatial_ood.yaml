@@ -1,0 +1,35 @@
+schema_version: 1
+eval:
+  suite: libero_spatial
+  task_order_index: 0
+  task_ids: [0, 2, 4, 6, 8]
+  init_states: [0, 1, 2, 3, 4]
+  minimum_states: 5
+  seed: 7
+  control_hz: 20
+  warmup_steps: 10
+  max_steps: 220
+  replan_steps: 5
+  modes: [sync_chunk]
+  delays_ms: [0]
+  smoke: false
+condition_seed: 31077
+conditions:
+  clean: {}
+  pos_shift:
+    object: plate_1
+    radius_m: [0.08, 0.13]
+    footprint_m: 0.09
+  lighting_color:
+    table_rgb_multiplier: [0.35, 0.72, 0.90]
+    diffuse_multiplier: 0.62
+    ambient_multiplier: 0.72
+  distractor:
+    default_object: cookies_1
+    task_6_object: glazed_rim_porcelain_ramekin_1
+    radius_m: [0.14, 0.25]
+    footprint_m: 0.09
+placement:
+  trials: 64
+  edge_margin_m: 0.02
+  penetration_tolerance_m: 0.001
