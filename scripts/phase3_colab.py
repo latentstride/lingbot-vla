@@ -45,6 +45,9 @@ REPORTS = "reports/phase3"
 MODEL_MODULE = "lingbot_benchmark.phase2_cli"
 RUNS = "runs/phase3"
 BASE_ID = "gcs-assets-sha256:b05062d6ce5445b25c6b069b70b6e6b376edb6f0e59830f2006eee40d487d917"
+# The hardware-only smoke revision reuses these reviewed Stage 3.1A/B artifacts.
+REVIEWED_CPU = "8fa10e87ab2aeaa9b31615e3ecf66a98e45ab2bd1791a0569f6d89acdd29b170"
+REVIEWED_BASELINE = "f312a079295c83d6e3a0866e93f5c51c025aff86e462e63bf65a2ade680ef19e"
 
 
 def read(path):
@@ -145,10 +148,11 @@ def revision(repo):
 
 
 def require_cpu(repo, project):
-    receipt = read(project / REPORTS / "cpu.json")
-    if receipt["revision"] != revision(repo) or receipt["dataset_receipt_sha256"] != file_hash(
-        project / DATA / "dataset_ready.json"
-    ):
+    path = project / REPORTS / "cpu.json"
+    receipt = read(path)
+    if (receipt["revision"] != revision(repo) and file_hash(path) != REVIEWED_CPU) or receipt[
+        "dataset_receipt_sha256"
+    ] != file_hash(project / DATA / "dataset_ready.json"):
         raise ValueError("Approved Phase 3 CPU receipt is missing or changed")
 
 
@@ -297,7 +301,7 @@ def l4_eval(repo, project, work, deadline, stage, receipt, steps):
         stamp(summary, data)
 
 
-def a100_inventory():
+def training_inventory(*, allow_l4):
     lines = (
         command(
             [
@@ -313,11 +317,14 @@ def a100_inventory():
         .splitlines()
     )
     if len(lines) != 1:
-        raise ValueError("Training needs exactly one A100")
+        raise ValueError("Training needs exactly one visible GPU")
     name, total, used = [part.strip() for part in lines[0].split(",")]
-    if "A100" not in name or not 39000 <= int(total) <= 85000:
-        raise ValueError("Training needs an A100 40/80 GB")
-    return name, int(total) * 1.048576, int(used) * 1.048576
+    capacity = int(total)
+    a100 = "A100" in name and 39000 <= capacity <= 85000
+    l4 = allow_l4 and name in ("NVIDIA L4", "L4") and 22000 <= capacity <= 25000
+    if not (a100 or l4):
+        raise ValueError(f"Unapproved training GPU: {name}, {capacity} MiB")
+    return name, capacity * 1.048576, int(used) * 1.048576
 
 
 def smoke_metrics(journals):
@@ -353,17 +360,24 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
         or shutil.disk_usage(work).free < 64_000_000_000
     ):
         raise OSError("Insufficient space for optimizer and parameter checkpoint staging")
-    name, capacity, baseline = a100_inventory()
+    smoke = stage == "train_smoke"
+    name, capacity, baseline = training_inventory(allow_l4=smoke)
+    if name in ("NVIDIA L4", "L4") and receipt["rate"] > 2.73:
+        raise ValueError("The observed L4 training rate exceeds 2.73 CU/h")
     if baseline > 32 or gpu_clients():
-        raise ValueError("Training requires a fresh single A100")
-    l4 = read(project / REPORTS / "baseline_pi05.json")
-    if not l4["eligible_drop"] or l4["revision"] != revision(repo):
-        raise ValueError("Obtain the meaningful OOD baseline drop before A100 training")
+        raise ValueError("Training requires a fresh single GPU")
+    baseline_path = project / REPORTS / "baseline_pi05.json"
+    l4 = read(baseline_path)
+    if not l4["eligible_drop"] or (
+        l4["revision"] != revision(repo) and file_hash(baseline_path) != REVIEWED_BASELINE
+    ):
+        raise ValueError("Obtain the reviewed OOD baseline drop before training")
     if stage == "train_formal":
         gate = read(project / REPORTS / "stage31_gate.json")
         minimum = 1.15 * max(row["peak_vram_mb"] for row in gate["arms"].values())
         if capacity < minimum:
             raise ValueError("This A100 lacks the measured smoke headroom")
+    print(f"Training GPU: {name}, {capacity:.2f} MB, {receipt['rate']:.2f} CU/h", flush=True)
     setup_start = time.monotonic()
     restore_runtime(repo, project, "pi05", work, deadline)
     restore_assets(repo, project, "pi05", deadline)
@@ -395,6 +409,8 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
                     BASE_ID,
                     "--deadline",
                     deadline,
+                    "--gpu",
+                    name,
                 ],
                 env=environment(repo, "pi05"),
                 timeout=left(deadline),
@@ -402,11 +418,11 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
                 stderr=subprocess.STDOUT,
             )
         end = min(deadline, time.monotonic() + 30)
-        while gpu_clients() or a100_inventory()[2] > baseline + 32:
+        while gpu_clients() or training_inventory(allow_l4=smoke)[2] > baseline + 32:
             if time.monotonic() >= end:
-                raise RuntimeError("A100 did not return to its process/memory baseline")
+                raise RuntimeError("GPU did not return to its process/memory baseline")
             time.sleep(0.5)
-        memory[arm] = a100_inventory()[2]
+        memory[arm] = training_inventory(allow_l4=smoke)[2]
     arms = {arm: read(root / arm / f"trained-{steps}.json") for arm in ARMS}
     result = {
         "revision": revision(repo),
@@ -434,7 +450,7 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
             smoke_metrics=smoke_metrics(journals),
             dataset_sha256=file_hash(project / DATA / "dataset_ready.json"),
             ood_sha256=file_hash(repo / "configs/eval/spatial_ood.yaml"),
-            baseline_sha256=file_hash(report / "baseline_pi05.json"),
+            baseline_sha256=file_hash(baseline_path),
         )
     marker = report / ("stage31_gate.json" if stage == "train_smoke" else "training_formal.json")
     stamp(marker, result)
@@ -456,8 +472,10 @@ def formal_admission(repo, project, settings, stage, receipt):
     ):
         raise ValueError("The approved formal matrix, data, or steps changed")
     estimate = next(item for item in gate["estimates"] if item["optimizer_steps_per_arm"] == steps)
-    key = "a100" if stage == "train_formal" else "l4"
-    seconds = estimate[f"{key}_seconds"]
+    if stage == "train_formal":
+        seconds = estimate.get("training_seconds", estimate.get("a100_seconds"))
+    else:
+        seconds = estimate["l4_seconds"]
     if stage == "train_formal":
         by_arm = {}
         for arm in ARMS:

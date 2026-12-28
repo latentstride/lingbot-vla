@@ -6,6 +6,7 @@ import math
 import os
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..eval.storage import atomic_write, identity, json_bytes
@@ -20,12 +21,12 @@ LEARNING_RATE = 0.00001
 CHECKPOINT_EVERY = 25
 
 
-def a100_memory():
+def training_memory(expected_gpu):
     result = (
         subprocess.check_output(
             [
                 "nvidia-smi",
-                "--query-gpu=name,memory.total,memory.used",
+                "--query-gpu=name,memory.used",
                 "--format=csv,noheader,nounits",
             ],
             text=True,
@@ -35,11 +36,20 @@ def a100_memory():
         .splitlines()
     )
     require(len(result) == 1, "Training requires one visible GPU")
-    name, capacity, used = [value.strip() for value in result[0].split(",")]
-    require(
-        "A100" in name and 39000 <= int(capacity) <= 85000, "Training requires an A100 40/80 GB"
-    )
+    name, used = [value.strip() for value in result[0].split(",")]
+    require(name == expected_gpu, "Training GPU differs from the session inventory")
     return name, int(used) * 1.048576
+
+
+@contextmanager
+def tracked_memory(gpu):
+    memory = DeviceMemory(lambda: training_memory(gpu))
+    try:
+        with memory:
+            yield memory
+    finally:
+        if memory.peak_mb is not None:
+            print(f"{gpu} sampled peak VRAM: {memory.peak_mb:.2f} MB", flush=True)
 
 
 def checked_values(expected, restored):
@@ -112,7 +122,7 @@ def train(args):
         reopen_journal(journal, prior)
     deadline()
 
-    with DeviceMemory(a100_memory) as memory:
+    with tracked_memory(args.gpu) as memory:
         started_load = time.monotonic()
         original = model.restore_params(
             args.base / "params", restore_type=np.ndarray, dtype=jnp.bfloat16
@@ -222,7 +232,7 @@ def train(args):
                     "step_seconds": time.monotonic() - started,
                     "episode": episode,
                     "frame": frame,
-                    "vram_mb": a100_memory()[1],
+                    "vram_mb": training_memory(args.gpu)[1],
                 }
                 checkpoint = step % CHECKPOINT_EVERY == 0 or step == args.steps
                 if checkpoint:
@@ -280,6 +290,7 @@ def main():
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--deadline", type=float, required=True)
+    parser.add_argument("--gpu", required=True)
     args = parser.parse_args()
     require(args.steps > 0, "Positive optimizer step count required")
     train(args)

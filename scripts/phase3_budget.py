@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from phase2_budget import ATTACH_RELEASE_SECONDS, cu, finite
 
@@ -9,6 +10,7 @@ STAGE32 = ("train_formal", "evaluate_formal")
 STAGES = STAGE31 + STAGE32
 LIMIT31 = 8.0
 LIMIT = 35.0
+SMOKE_SESSION_LIMIT = 2.0
 RATE_LIMITS = {
     "cpu": 0.10,
     "baseline_pi05": 3.0,
@@ -35,15 +37,30 @@ def reserve(stage, settings, prior):
     spent = max(meter, prior)
     cap = LIMIT31 if stage in STAGE31 else LIMIT
     seconds = min(minutes * 60, (cap - spent) * 3600 / rate)
+    if stage == "train_smoke":
+        started = settings.get("session_started_epoch")
+        earlier = settings.get("session_cu_before_training", 0.0)
+        if (
+            not finite(started, positive=True)
+            or not finite(earlier)
+            or earlier >= SMOKE_SESSION_LIMIT
+        ):
+            raise ValueError(
+                "Enter the connection request time and prior spend for this smoke attempt"
+            )
+        elapsed = time.time() - started
+        if elapsed < 0:
+            raise ValueError("The smoke connection timestamp is in the future")
+        seconds = min(seconds, (SMOKE_SESSION_LIMIT - earlier) * 3600 / rate - elapsed)
     if seconds <= ATTACH_RELEASE_SECONDS:
         raise ValueError("Phase 3 budget cannot cover the compute session and teardown")
     return spent, rate, seconds
 
 
-def projection(prior, l4, a100_rate, setup_seconds, model_receipts, journal_rows):
+def projection(prior, l4, training_rate, setup_seconds, model_receipts, journal_rows):
     if not (
         0 <= prior <= LIMIT31
-        and 0 < a100_rate <= RATE_LIMITS["train_smoke"]
+        and 0 < training_rate <= RATE_LIMITS["train_smoke"]
         and 0 < l4["rate"] <= RATE_LIMITS["baseline_pi05"]
     ):
         raise ValueError("The observed smoke rates and spend are outside the approved ranges")
@@ -73,13 +90,13 @@ def projection(prior, l4, a100_rate, setup_seconds, model_receipts, journal_rows
             )
             train_seconds += fixed + saves + (total - 10) * hot[arm]
         train_seconds = 1.25 * train_seconds + ATTACH_RELEASE_SECONDS
-        total_cu = prior + cu(train_seconds, a100_rate) + cu(l4_seconds, l4["rate"])
+        total_cu = prior + cu(train_seconds, training_rate) + cu(l4_seconds, l4["rate"])
         estimates.append(
             {
                 "optimizer_steps_per_arm": total,
-                "a100_seconds": train_seconds,
+                "training_seconds": train_seconds,
                 "l4_seconds": l4_seconds,
-                "a100_cu": cu(train_seconds, a100_rate),
+                "training_cu": cu(train_seconds, training_rate),
                 "l4_cu": cu(l4_seconds, l4["rate"]),
                 "phase3_cu": total_cu,
             }

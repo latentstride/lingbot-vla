@@ -161,13 +161,31 @@ def test_paired_ood_comparison_rejects_mismatched_perturbations():
 def test_phase3_staged_budget_and_clean_notebook(monkeypatch):
     monkeypatch.syspath_prepend(str(REPO / "scripts"))
     budget = import_module("phase3_budget")
-    settings = {"rate": 13.50, "minutes": 30.0, "phase3_meter_used_cu": 6.5}
+    monkeypatch.setattr(budget.time, "time", lambda: 1000.0)
+    settings = {
+        "rate": 13.50,
+        "minutes": 30.0,
+        "phase3_meter_used_cu": 6.5,
+        "session_started_epoch": 950.0,
+    }
     prior, rate, seconds = budget.reserve("train_smoke", settings, 6.0)
     assert prior == 6.5 and budget.cu(seconds, rate) == pytest.approx(1.5)
     with pytest.raises(ValueError, match="hourly rate"):
         budget.reserve("train_smoke", {**settings, "rate": 13.51}, 0)
     with pytest.raises(ValueError, match="teardown"):
         budget.reserve("train_smoke", settings, 7.5)
+    _, rate, seconds = budget.reserve(
+        "train_smoke",
+        {
+            **settings,
+            "rate": 2.73,
+            "minutes": 60.0,
+            "phase3_meter_used_cu": 1.64,
+            "session_cu_before_training": 0.04,
+        },
+        1.64,
+    )
+    assert 0.04 + budget.cu(seconds + 50, rate) == pytest.approx(2.0)
     source = json.loads((REPO / "notebooks/03_phase3_ood_peft.ipynb").read_text())
     code = [cell for cell in source["cells"] if cell["cell_type"] == "code"]
     for cell in code:
@@ -178,7 +196,7 @@ def test_phase3_staged_budget_and_clean_notebook(monkeypatch):
     )
 
 
-def test_phase3_smoke_uses_fixed_validation_and_projects_at_live_a100_rate(monkeypatch):
+def test_phase3_smoke_uses_fixed_validation_and_projects_at_live_training_rate(monkeypatch):
     monkeypatch.syspath_prepend(str(REPO / "scripts"))
     budget = import_module("phase3_budget")
     controller = import_module("phase3_colab")
@@ -212,6 +230,34 @@ def test_phase3_smoke_uses_fixed_validation_and_projects_at_live_a100_rate(monke
         journals,
     )
     assert [row["optimizer_steps_per_arm"] for row in projection["estimates"]] == [200, 100, 50]
+    l4_projection = budget.projection(
+        3.64,
+        {"rate": 2.73, "elapsed_seconds": 1800},
+        2.73,
+        60,
+        dict.fromkeys(controller.ARMS, receipt),
+        journals,
+    )
+    for estimate in l4_projection["estimates"]:
+        assert estimate["training_cu"] == pytest.approx(estimate["training_seconds"] * 2.73 / 3600)
     journals["expert_only"][-1]["validation_frame"] = 16
     with pytest.raises(ValueError, match="same fixed held-out sample"):
         controller.smoke_metrics(journals)
+
+
+def test_phase3_gpu_admission(monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    controller = import_module("phase3_colab")
+    result = SimpleNamespace(stdout="NVIDIA L4, 23034, 0\n")
+    monkeypatch.setattr(controller, "command", lambda *args, **kwargs: result)
+    assert controller.training_inventory(allow_l4=True)[0] == "NVIDIA L4"
+    with pytest.raises(ValueError, match="Unapproved training GPU"):
+        controller.training_inventory(allow_l4=False)
+    result.stdout = "Tesla T4, 15360, 0\n"
+    with pytest.raises(ValueError, match="Unapproved training GPU"):
+        controller.training_inventory(allow_l4=True)
+    result.stdout = "NVIDIA A100-SXM4-40GB, 40960, 0\n"
+    assert controller.training_inventory(allow_l4=False)[1] == pytest.approx(42949.67296)
+    result.stdout += result.stdout
+    with pytest.raises(ValueError, match="exactly one"):
+        controller.training_inventory(allow_l4=True)
