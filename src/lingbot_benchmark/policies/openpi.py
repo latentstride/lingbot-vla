@@ -1,17 +1,41 @@
 from __future__ import annotations
 
-from ..protocol import require
+from dataclasses import replace
+
+from ..eval.storage import digest
+from ..protocol import Array, RTCChunk, RTCPrefix, require
 from .phase2 import LiberoModelAdapter, quantile_bounds
+from .rtc import OpenPiRTCSampler
 
 
 class OpenPiPolicyAdapter(LiberoModelAdapter):
-    def __init__(self, spec, checkpoint, sample_memory):
+    def __init__(self, spec, checkpoint, sample_memory, *, enable_rtc=False):
         self.norm_stats_path = checkpoint / spec["norm_stats"]
-        super().__init__(spec, OpenPiBackend(checkpoint), sample_memory)
+        super().__init__(spec, OpenPiBackend(checkpoint, enable_rtc=enable_rtc), sample_memory)
+        if enable_rtc:
+            norm_digest = digest(self.norm_stats_path.read_bytes())
+            self.caps = replace(
+                self.caps,
+                rtc_dim=spec["rtc_dim"],
+                rtc_space_id=f"{spec['model_id']}:{spec['ckpt_rev']}:{norm_digest}:normalized-v1",
+            )
+
+    def sample_native(self, request, inputs):
+        if request.rtc is not None:
+            return self.backend.sample(inputs, prefix=request.rtc)
+        return super().sample_native(request, inputs)
+
+    def format_actions(self, request, native):
+        actions = self.backend.actions(native)
+        if request.mode != "rtc_guided":
+            return actions, None
+        raw = self.backend.np.asarray(native[1][0], dtype="<f4")
+        history = Array("f32-le", (self.caps.chunk_len, self.caps.rtc_dim), raw.tobytes())
+        return actions, RTCChunk(history, self.caps.rtc_space_id)
 
 
 class OpenPiBackend:
-    def __init__(self, checkpoint):
+    def __init__(self, checkpoint, *, enable_rtc=False):
         import jax
         import jax.numpy as jnp
         import numpy as np
@@ -65,6 +89,8 @@ class OpenPiBackend:
         )
         self.observation = model.Observation
         self.sample_actions = nnx_utils.module_jit(network.sample_actions)
+        self.rtc_sampler = OpenPiRTCSampler(network, self.sample_actions) if enable_rtc else None
+        self.model_spec = spec
         self.jax = jax
         self.np = np
         self.resize = image_tools.resize_with_pad
@@ -89,11 +115,41 @@ class OpenPiBackend:
         observation = self.observation.from_dict(batch)
         return self.jax.block_until_ready((batch["state"], observation))
 
-    def sample(self, inputs):
+    def sample(self, inputs, *, prefix=None):
         self.key, sample_key = self.jax.random.split(self.key)
         state, observation = inputs
-        result = self.sample_actions(sample_key, observation)
+        if prefix is None:
+            result = self.sample_actions(sample_key, observation)
+        else:
+            require(self.rtc_sampler is not None, "OpenPI RTC sampler is disabled")
+            result = self.rtc_sampler(sample_key, observation, prefix)
         return state, result.block_until_ready()
+
+    def check_zero_guidance(self, space_id):
+        """Smoke actual checkpoint sampling with the same PRNG key and observation."""
+        require(self.rtc_sampler is not None, "OpenPI RTC sampler is disabled")
+        horizon, dims = self.model_spec.action_horizon, self.model_spec.action_dim
+        rng = self.jax.random.key(0)
+        observation = self.model_spec.fake_obs()
+        prefix = RTCPrefix(
+            "zero-guidance-probe", 0, Array.matrix([(1.0,) * dims] * 5), space_id, 2, 5
+        )
+        expected = self.np.asarray(self.sample_actions(rng, observation))
+        actual = self.np.asarray(self.rtc_sampler(rng, observation, prefix, guidance_weight=0))
+        bitwise_equal = expected.dtype == actual.dtype and expected.tobytes() == actual.tobytes()
+        require(
+            bitwise_equal and actual.shape == (1, horizon, dims) and self.np.isfinite(actual).all(),
+            "OpenPI zero-guidance equivalence failed",
+        )
+        guided = self.np.asarray(self.rtc_sampler(rng, observation, prefix))
+        changed = bool(self.np.isfinite(guided).all() and self.np.any(guided != expected))
+        require(changed, "OpenPI guided startup probe failed")
+        return {
+            "bitwise_equal": bitwise_equal,
+            "shape": list(actual.shape),
+            "dtype": str(actual.dtype),
+            "guided_finite_and_changed": changed,
+        }
 
     def actions(self, outputs):
         state, actions = (self.np.asarray(value[0]) for value in outputs)

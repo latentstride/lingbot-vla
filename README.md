@@ -34,3 +34,11 @@ research and portfolio evaluation. Model weights stay in the private project Dri
   The official LingBot base uses Apache-2.0. The community release lists no separate weight
   license. The Qwen2.5-VL processor at `66285546d2b821cf421d4f5eb2576359d3770cd3` is
   subject to the Qwen Research License. [LingBot base](https://huggingface.co/robbyant/lingbot-vla-4b#license-agreement) · [Community weights](https://huggingface.co/s1ghhh/VLADrop_LingbotVLA_LIBERO_Baseline/tree/8ca0504246acacd250ed5dcf1f6bab407505e6d2) · [Qwen terms](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct/blob/66285546d2b821cf421d4f5eb2576359d3770cd3/LICENSE)
+
+Phase 4 evaluates three controllers on `pi05_libero` using simulated inference delays. The local
+mock exercises all 12 settings and writes a comparison video. It requires FFmpeg with libx264 and
+drawtext, FFprobe, and a system font. [Launch request](docs/phase4-launch-request.md)
+
+```sh
+uv run --locked python -m lingbot_benchmark.phase4_cli mock --output "$(mktemp -d)"
+```

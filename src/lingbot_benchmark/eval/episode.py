@@ -29,6 +29,44 @@ def episode_key(manifest, task_id, state_index, seed, mode, delay):
     )
 
 
+def episode_metadata(manifest, caps, config, plant, task_id, state_index, mode, delay):
+    return {
+        "schema_version": 1,
+        "run_id": manifest["run_id"],
+        "episode_id": episode_key(manifest, task_id, state_index, config.seed, mode, delay),
+        "config_digest": manifest["config_digest"],
+        "git_commit": manifest["git_commit"],
+        "env_manifest_digest": manifest["env_manifest_digest"],
+        "model_id": caps.model_id,
+        "ckpt_rev": caps.ckpt_rev,
+        "dtype": caps.dtype,
+        "precision_policy": caps.dtype,
+        "norm_stats_digest": manifest.get("environment", {}).get("norm_stats_digest"),
+        "suite": config.suite,
+        "task_id": task_id,
+        "task_name": plant.instruction,
+        "init_state_index": state_index,
+        "init_state_digest": plant.init_state_digest,
+        "bddl_digest": plant.bddl_digest,
+        "seed": config.seed,
+        "policy_seed": int(identity([config.seed, task_id, state_index])[:15], 16),
+        "mode": mode,
+        "delay_ms": delay,
+        "status": "smoke_only" if config.smoke else "complete",
+        "warmup_steps": plant.warmup_steps,
+        "max_steps": config.max_steps,
+        "replan_steps": config.replan_steps,
+        "native_chunk_len": caps.chunk_len,
+        "control_hz": config.control_hz,
+        "peak_vram_mb": None,
+        "base_vram_mb": None,
+        "peak_vram_source": None,
+        "gpu_name": None,
+        "video_relpath": None,
+        "video_digest": None,
+    }
+
+
 class MockPlant:
     instruction = "mock task"
     bddl_digest = None
@@ -71,8 +109,8 @@ def run_sync_episode(
     """Run the shared synchronous loop against a synthetic or LIBERO plant."""
     mode = "sync_chunk"
     require(config.modes == (mode,), "Expected synchronous smoke config")
-    episode_id = episode_key(manifest, task_id, state_index, config.seed, mode, delay)
-    policy_seed = int(identity([config.seed, task_id, state_index])[:15], 16)
+    metadata = episode_metadata(manifest, caps, config, plant, task_id, state_index, mode, delay)
+    episode_id, policy_seed = metadata["episode_id"], metadata["policy_seed"]
     client.reset(EpisodeContext(episode_id, policy_seed))
     scheduler = ChunkScheduler(
         episode_id, caps, control_hz=config.control_hz, replan_steps=config.replan_steps
@@ -152,28 +190,7 @@ def run_sync_episode(
     steps = len(actions)
     jerk, jerk_count = jerk_rms(positions, config.control_hz)
     record = {
-        "schema_version": 1,
-        "run_id": manifest["run_id"],
-        "episode_id": episode_id,
-        "config_digest": manifest["config_digest"],
-        "git_commit": manifest["git_commit"],
-        "env_manifest_digest": manifest["env_manifest_digest"],
-        "model_id": caps.model_id,
-        "ckpt_rev": caps.ckpt_rev,
-        "dtype": caps.dtype,
-        "precision_policy": caps.dtype,
-        "norm_stats_digest": manifest.get("environment", {}).get("norm_stats_digest"),
-        "suite": config.suite,
-        "task_id": task_id,
-        "task_name": plant.instruction,
-        "init_state_index": state_index,
-        "init_state_digest": plant.init_state_digest,
-        "bddl_digest": plant.bddl_digest,
-        "seed": config.seed,
-        "policy_seed": policy_seed,
-        "mode": mode,
-        "delay_ms": delay,
-        "status": "smoke_only" if config.smoke else "complete",
+        **metadata,
         "success": bool(goal)
         if collect_policy_measurements or goal or done or not config.smoke
         else None,
@@ -181,20 +198,11 @@ def run_sync_episode(
             "goal" if goal else "env_done" if done else "smoke_limit" if config.smoke else "timeout"
         ),
         "steps": steps,
-        "warmup_steps": plant.warmup_steps,
-        "max_steps": config.max_steps,
-        "replan_steps": config.replan_steps,
-        "native_chunk_len": caps.chunk_len,
-        "control_hz": config.control_hz,
         "episode_wall_ms": wall_ms[-1],
         "infer_ms_list": inference_ms,
         "rtt_ms_list": rtt_ms,
         "observation_age_ms_list": age_ms,
         "inference_requests": inference_requests,
-        "peak_vram_mb": None,
-        "base_vram_mb": None,
-        "peak_vram_source": None,
-        "gpu_name": None,
         "hold_steps": 0,
         "missed_deadlines": 0,
         "clipped_actions": clipped_actions,
@@ -208,8 +216,6 @@ def run_sync_episode(
         },
         "jerk_rms_m_s3": jerk,
         "jerk_stencils": jerk_count,
-        "video_relpath": None,
-        "video_digest": None,
     }
     if collect_policy_measurements:
         record.update(

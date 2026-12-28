@@ -205,6 +205,11 @@
       "minimum": 0,
       "maximum": 9223372036854775807
     },
+    "sim_time_s": {"type": "number", "minimum": 0},
+    "delay_steps": {"type": "integer", "minimum": 0},
+    "trigger_interval_steps": {"type": "integer", "minimum": 1},
+    "usable_async_suffix_steps": {"type": "integer", "minimum": 1},
+    "episode_pipeline_ms": {"type": "number", "minimum": 0},
     "warmup_steps": {
       "type": "integer",
       "minimum": 0,
@@ -418,6 +423,7 @@
         }
       ]
     },
+    "control_delta_rms": {"type": ["number", "null"], "minimum": 0},
     "peak_vram_source": {
       "anyOf": [
         {
@@ -515,6 +521,14 @@
           "items": {
             "type": "boolean"
           }
+        },
+        "missed_deadline_mask": {
+          "type": "array",
+          "items": {"type": "boolean"}
+        },
+        "observation_age_ms": {
+          "type": "array",
+          "items": {"type": ["number", "null"], "minimum": 0}
         }
       }
     }

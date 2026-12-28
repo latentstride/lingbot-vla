@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Optional
 
 from ..observations import libero_action
-from ..protocol import DELAYS, MODES, Array, RTCPrefix, numeric, require, uint
+from ..policies.rtc import rtc_prefix as rtc_prefix
+from ..protocol import DELAYS, MODES, numeric, require, uint
 
 
 @dataclass(frozen=True)
@@ -28,33 +30,42 @@ def estimated_prefix_steps(delay_ms, control_hz):
     return math.ceil(delay_ms * control_hz / 1000)
 
 
-def rtc_prefix(response, obs_step, prefix_horizon, guidance_horizon, capabilities):
-    capabilities.validate_response(response)
-    require(response.rtc_chunk is not None, "Model-space history is required")
-    require(
-        uint(obs_step) and uint(prefix_horizon) and uint(guidance_horizon), "Invalid RTC parameter"
-    )
-    offset = obs_step - response.chunk_start_step
-    require(0 <= offset < response.chunk_len, "RTC history no longer covers observation")
-    rows = response.rtc_chunk.actions.rows()[offset:]
-    prefix = RTCPrefix(
-        response.request_id,
-        obs_step,
-        Array.matrix(rows),
-        response.rtc_chunk.action_space_id,
-        prefix_horizon,
-        guidance_horizon,
-    )
-    require(prefix.guidance_horizon <= capabilities.chunk_len, "RTC exceeds model horizon")
-    return prefix
-
-
 @dataclass(frozen=True)
 class AppliedAction:
     action: tuple
     source_sequences: tuple
     fallback: bool = False
     clipped: bool = False
+    effective_obs_step: Optional[float] = None
+
+
+def apply_proposals(proposals, last_grip, alpha):
+    if not proposals:
+        return AppliedAction((0.0,) * 6 + (last_grip,), (), fallback=True)
+    if len(proposals) == 1:
+        _, obs_step, raw = proposals[0]
+    else:
+        newest = max(proposal[1] for proposal in proposals)
+        weights = [math.exp(alpha * (obs - newest)) for _, obs, _ in proposals]
+        total = sum(weights)
+        arms = tuple(
+            sum(weight * proposal[2][axis] for weight, proposal in zip(weights, proposals)) / total
+            for axis in range(6)
+        )
+        votes = sum(
+            weight * ((proposal[2][6] > 0) - (proposal[2][6] < 0))
+            for weight, proposal in zip(weights, proposals)
+        )
+        grip = last_grip if abs(votes) < 1e-12 else float((votes > 0) - (votes < 0))
+        raw = (*arms, grip)
+        obs_step = sum(weight * proposal[1] for weight, proposal in zip(weights, proposals)) / total
+    action = libero_action(raw)
+    return AppliedAction(
+        action,
+        tuple(seq for seq, _, _ in proposals),
+        clipped=raw != action,
+        effective_obs_step=obs_step,
+    )
 
 
 class ChunkScheduler:
@@ -145,26 +156,7 @@ class ChunkScheduler:
             return None
         self.plan.pop(self.step, None)
         self.step += 1
-        if not proposals:
-            self.holds += 1
-            return AppliedAction((0.0,) * 6 + (self.last_grip,), (), fallback=True)
-        self.holds = 0
-        if len(proposals) == 1:
-            raw = proposals[0][2]
-        else:
-            newest = max(proposal[1] for proposal in proposals)
-            weights = [math.exp(self.alpha * (obs - newest)) for _, obs, _ in proposals]
-            arms = tuple(
-                sum(weight * proposal[2][axis] for weight, proposal in zip(weights, proposals))
-                / sum(weights)
-                for axis in range(6)
-            )
-            votes = sum(
-                weight * ((proposal[2][6] > 0) - (proposal[2][6] < 0))
-                for weight, proposal in zip(weights, proposals)
-            )
-            grip = self.last_grip if abs(votes) < 1e-12 else float((votes > 0) - (votes < 0))
-            raw = (*arms, grip)
-        action = libero_action(raw)
-        self.last_grip = action[6]
-        return AppliedAction(action, tuple(seq for seq, _, _ in proposals), clipped=raw != action)
+        applied = apply_proposals(proposals, self.last_grip, self.alpha)
+        self.holds = self.holds + 1 if applied.fallback else 0
+        self.last_grip = applied.action[6]
+        return applied

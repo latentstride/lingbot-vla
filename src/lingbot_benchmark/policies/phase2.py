@@ -52,6 +52,12 @@ class LiberoModelAdapter(PolicyAdapter):
     def reset(self, context):
         self.backend.reset(context.seed)
 
+    def sample_native(self, request, inputs):
+        return self.backend.sample(inputs)
+
+    def format_actions(self, request, native):
+        return self.backend.actions(native), None
+
     def predict(self, request):
         start = time.monotonic()
         inputs = self.backend.prepare(
@@ -61,9 +67,9 @@ class LiberoModelAdapter(PolicyAdapter):
             request.instruction,
         )
         ready = time.monotonic()
-        native = self.backend.sample(inputs)
+        native = self.sample_native(request, inputs)
         sampled = time.monotonic()
-        actions = self.backend.actions(native)
+        actions, rtc_chunk = self.format_actions(request, native)
         horizon = self.caps.chunk_len
         require(
             len(actions) == horizon and all(len(row) == 7 for row in actions),
@@ -85,6 +91,7 @@ class LiberoModelAdapter(PolicyAdapter):
             (sampled - ready) * 1000,
             (ready - start) * 1000,
             (finish - sampled) * 1000,
+            rtc_chunk=rtc_chunk,
             device_vram_mb=self.sample_memory(),
         )
 

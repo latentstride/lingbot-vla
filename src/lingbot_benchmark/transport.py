@@ -199,5 +199,10 @@ class AsyncInference:
     def poll(self):
         if self.pending is None or not self.pending.done():
             return None
+        return self.collect()
+
+    def collect(self):
+        """Join the current request at the simulated delivery tick."""
+        require(self.pending is not None, "No inference request is pending")
         future, self.pending = self.pending, None
         return future.result()

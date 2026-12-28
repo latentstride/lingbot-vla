@@ -11,8 +11,8 @@ FPS = 20
 FRAME_SHAPE = (256, 256, 3)
 
 
-def check_frame(frame):
-    require(frame.dtype == "u8" and frame.shape == FRAME_SHAPE, "Expected 256×256 RGB video frame")
+def check_frame(frame, shape=FRAME_SHAPE):
+    require(frame.dtype == "u8" and frame.shape == shape, f"Expected RGB video frame {shape}")
     samples = frame.data
     require(
         max(samples) >= 16 and max(samples) - min(samples) >= 8,
@@ -20,7 +20,7 @@ def check_frame(frame):
     )
 
 
-def probe_video(path, frame_count, *, reference=None):
+def probe_video(path, frame_count, *, reference=None, shape=FRAME_SHAPE):
     result = subprocess.run(
         [
             "ffprobe",
@@ -46,8 +46,8 @@ def probe_video(path, frame_count, *, reference=None):
         and streams[0].get("codec_name") == "h264"
         and streams[0].get("pix_fmt") == "yuv420p"
         and streams[0].get("r_frame_rate") == "20/1"
-        and streams[0].get("width") == 256
-        and streams[0].get("height") == 256
+        and streams[0].get("width") == shape[1]
+        and streams[0].get("height") == shape[0]
         and streams[0].get("nb_read_frames") == str(frame_count),
         "Unexpected MP4 stream",
     )
@@ -72,7 +72,7 @@ def probe_video(path, frame_count, *, reference=None):
         capture_output=True,
         timeout=30,
     )
-    check_frame(Array("u8", FRAME_SHAPE, decoded.stdout))
+    check_frame(Array("u8", shape, decoded.stdout), shape)
     if reference is not None:
         error = sum(abs(a - b) for a, b in zip(decoded.stdout, reference)) / len(reference)
         require(error <= 12, "Decoded MP4 frame does not match the upright source")

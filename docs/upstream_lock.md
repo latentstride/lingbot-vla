@@ -15,5 +15,6 @@
   terms, obtain or verify the export config, strictly load with zero missing or unexpected keys,
   confirm both cameras and stats, validate finite and plausible 50×7 output and run 1–2 closed-loop
   smoke episodes. Keep this candidate blocked if a gate is unresolved. [Community model card](https://huggingface.co/s1ghhh/VLADrop_LingbotVLA_LIBERO_Baseline/tree/8ca0504246acacd250ed5dcf1f6bab407505e6d2)
-- Phase 4 RTC stays model-agnostic through Phase 2. The implementation target will be selected
-  using measured L4 latency and chunk-horizon coverage. [RTC paper](https://www.pi.website/download/real_time_chunking.pdf)
+- Phase 4 uses the same pinned OpenPI `pi05_libero` JAX checkpoint across all three controllers.
+  RTC applies the paper's inference-time VJP and soft masking at the native 10-step horizon.
+  [RTC paper](https://arxiv.org/html/2506.07339v2) · [Phase 4 protocol](protocol.md#phase-4-simulated-clock-execution)
