@@ -9,9 +9,10 @@ from .rtc import OpenPiRTCSampler
 
 
 class OpenPiPolicyAdapter(LiberoModelAdapter):
-    def __init__(self, spec, checkpoint, sample_memory, *, enable_rtc=False):
+    def __init__(self, spec, checkpoint, sample_memory, *, enable_rtc=False, peft=None):
         self.norm_stats_path = checkpoint / spec["norm_stats"]
-        super().__init__(spec, OpenPiBackend(checkpoint, enable_rtc=enable_rtc), sample_memory)
+        backend = OpenPiBackend(checkpoint, enable_rtc=enable_rtc, peft=peft)
+        super().__init__(spec, backend, sample_memory)
         if enable_rtc:
             norm_digest = digest(self.norm_stats_path.read_bytes())
             self.caps = replace(
@@ -35,7 +36,7 @@ class OpenPiPolicyAdapter(LiberoModelAdapter):
 
 
 class OpenPiBackend:
-    def __init__(self, checkpoint, *, enable_rtc=False):
+    def __init__(self, checkpoint, *, enable_rtc=False, peft=None):
         import jax
         import jax.numpy as jnp
         import numpy as np
@@ -54,8 +55,19 @@ class OpenPiBackend:
             spec.pi05 and spec.action_horizon == 10 and spec.action_dim == 32,
             "Unexpected OpenPI LIBERO model dimensions",
         )
-        params = model.restore_params(checkpoint / "params", dtype=jnp.bfloat16)
-        network = spec.load(params, remove_extra_params=False)
+        if peft is None:
+            params = model.restore_params(checkpoint / "params", dtype=jnp.bfloat16)
+            network = spec.load(params, remove_extra_params=False)
+        else:
+            from ..phase3.peft import merge_model
+
+            arm, delta = peft
+            params = model.restore_params(
+                checkpoint / "params", restore_type=np.ndarray, dtype=jnp.bfloat16
+            )
+            network, _ = merge_model(arm, params, delta)
+        del params
+        network.eval()
         self.strict_load_details = {
             "parameter_tree": "orbax",
             "missing_keys": 0,

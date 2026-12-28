@@ -96,7 +96,9 @@ def run_benchmark(
                     record_frame=video.append if video else None,
                     collect_policy_measurements=True,
                     check_deadline=check_deadline,
-                    check_observation=validate_cameras if config.smoke else None,
+                    check_observation=validate_cameras
+                    if config.smoke or "ood_condition" in environment
+                    else None,
                 )
                 memory.finish()
             record.update(
