@@ -136,7 +136,7 @@ def cache_cpu(repo, project, resolved, cfg, deadline):
     metadata = verified_cache(archive, marker)
     print(f"Verified existing Phase 1 simulator cache ({metadata['bytes']:,} bytes).")
     command(
-        [sys.executable, "-m", "pip", "install", "uv==0.12.17", "google-crc32c==1.7.1"],
+        [sys.executable, "-m", "pip", "install", "uv==0.12.17", "google-crc32c==1.9.1"],
         timeout=min(left(deadline), 180),
     )
     uv = shutil.which("uv")

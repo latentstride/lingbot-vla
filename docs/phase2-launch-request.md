@@ -6,7 +6,7 @@
 
 | 模型 | 固定来源与修订 | 权重与配置体积 | Processor | 推理精度及原生 chunk |
 |---|---|---:|---|---|
-| π0.5 | `gs://openpi-assets/checkpoints/pi05_libero`，OpenPI 代码 `215abfb217dbac7d5f127328331b9b1866c0479`，资源清单 SHA-256 `b05062d6ce5445b25c6b069b70b6e6b376edb6f0e59830f2006eee40d487d917` | 12,439,085,481 字节，16 个带 GCS generation 的对象 | PaliGemma tokenizer，generation `1711547605575873`，4,264,023 字节 | BF16 JAX，10×32 原生内部值，返回完整 10×7 |
+| π0.5 | `gs://openpi-assets/checkpoints/pi05_libero`，OpenPI 代码 `215abfb217dbac7d5f1273282331b9b1866c0479`，资源清单 SHA-256 `b05062d6ce5445b25c6b069b70b6e6b376edb6f0e59830f2006eee40d487d917` | 12,439,085,481 字节，16 个带 GCS generation 的对象 | PaliGemma tokenizer，generation `1711547605575873`，4,264,023 字节 | BF16 JAX，10×32 原生内部值，返回完整 10×7 |
 | LingBot-VLA-4B | 基于官方 4B 基座的社区 LIBERO 后训练权重，`s1ghhh/VLADrop_LingbotVLA_LIBERO_Baseline` 修订 `8ca0504246acacd250ed5dcf1f6bab407505e6d2`，VLADrop 代码 `782d3e567c74fa90492588c1ad49351bde61cb7a` | 16,805,991,932 字节，其中四片 safetensors 共 16,789,930,908 字节 | Qwen2.5-VL-3B-Instruct processor，修订 `66285546d2b821cf421d4f5eb2576359d3770cd3`，11,496,179 字节 | BF16 Torch，50×75 原生内部值，返回完整 50×7 |
 
 权重、配置、processor 合计 **29,260,837,615 字节**，另需缓存两套 CUDA 依赖及可执行环境。CPU 下载时按固定 generation 或 HF 修订验证 CRC32C、MD5、LFS SHA-256 或 Git blob 哈希。Drive 副本另记 SHA-256，L4 恢复时逐文件校验。[OpenPI 公开权重说明](https://github.com/Physical-Intelligence/openpi#pre-trained-checkpoints) · [π0.5 GCS 对象清单](https://storage.googleapis.com/storage/v1/b/openpi-assets/o?prefix=checkpoints%2Fpi05_libero%2F) · [LingBot 社区权重文件](https://huggingface.co/s1ghhh/VLADrop_LingbotVLA_LIBERO_Baseline/tree/8ca0504246acacd250ed5dcf1f6bab407505e6d2)

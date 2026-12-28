@@ -27,7 +27,7 @@ with a community LIBERO post-training checkpoint of the official
 `robbyant/lingbot-vla-4b` base. This project's approval covers personal noncommercial
 research and portfolio evaluation. Model weights stay in the private project Drive cache.
 
-- OpenPI code is pinned at `215abfb217dbac7d5f127328331b9b1866c0479` under Apache-2.0.
+- OpenPI code is pinned at `215abfb217dbac7d5f1273282331b9b1866c0479` under Apache-2.0.
   The released `pi05_libero` checkpoint uses a generation-pinned GCS inventory, with
   Gemma terms documented by OpenPI. [OpenPI source](https://github.com/Physical-Intelligence/openpi) · [Gemma terms](https://github.com/Physical-Intelligence/openpi/blob/main/LICENSE_GEMMA.txt)
 - The LingBot community checkpoint is pinned at `8ca0504246acacd250ed5dcf1f6bab407505e6d2`.

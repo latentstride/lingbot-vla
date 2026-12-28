@@ -15,7 +15,7 @@ PYTHONS = {"pi05": "3.11.12", "lingbot": "3.12.3"}
 SOURCES = {
     "pi05": (
         "https://github.com/Physical-Intelligence/openpi.git",
-        "215abfb217dbac7d5f127328331b9b1866c0479",
+        "215abfb217dbac7d5f1273282331b9b1866c0479",
     ),
     "lingbot": (
         "https://github.com/s1ghhh/VLADrop.git",

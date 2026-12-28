@@ -249,6 +249,15 @@ def test_matched_summary_and_resume(tmp_path, schema_validator):
     assert p95(list(range(1, 21))) == 19
 
 
+def test_colab_model_source_matches_policy_config(monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    cache = import_module("phase2_cache")
+    for model, (url, revision) in cache.SOURCES.items():
+        spec = model_config(REPO, model)
+        assert url == spec["source"] + ".git"
+        assert revision == spec["code_rev"]
+
+
 def test_phase2_budget_and_integrity_guards(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(REPO / "scripts"))
     budget = import_module("phase2_budget")
