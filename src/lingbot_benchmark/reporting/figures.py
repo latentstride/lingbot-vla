@@ -12,7 +12,7 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from ..protocol import DELAYS
 from ..sim.benchmark import TASKS
-from .data import ARMS, CONDITIONS, MODE_LABELS, MODEL_LABELS, PENDING
+from .data import ARMS, CONDITIONS, MODE_LABELS, MODEL_LABELS
 
 STYLE = {
     "font.family": "sans-serif",
@@ -42,10 +42,10 @@ INK = "#222222"
 GRID = "#D9DEE3"
 POLICIES = [(BLUE, None), (PURPLE, "//")]
 CONTROLLERS = [(GREY, "--", "s", 6), (BLUE, "-", "o", 4), (GREEN, "-.", "^", 6)]
+ARM_LABELS = [f"{label} · {arm}" for arm, label in ARMS.items()]
 CONDITION_NAMES = ("Clean", "Position shift", "Lighting / color", "Distractor")
 FIGURE_NAMES = ("phase2-models", "phase4-realtime", "phase3-ood")
-TRAINING_FIGURE = "phase3-loss"
-EVALUATION_FIGURE = "phase3-id-ood"
+TRAINING_FIGURE = "phase3-loss-curves"
 
 
 def _figure(title, subtitle, height):
@@ -207,59 +207,10 @@ def phase4_figure(data):
     return fig
 
 
-def phase3_baseline_figure(data):
-    fig = _figure(
-        "Phase 3 | π0.5 robustness baseline",
-        "Clean and three matched perturbations   ·   " + data["status"]
-        if data["status"] == PENDING
-        else "Clean and three matched perturbations",
-        3.45,
-    )
-    left, right = fig.subplots(1, 2, sharey=True)
-    fig.subplots_adjust(left=0.184, right=0.955, top=0.75, bottom=0.19, wspace=0.30)
-    rows = [data["baseline"][condition] for condition in CONDITIONS]
-    y = list(range(len(rows)))
-    _heading(left, "A   Success by condition", grid="x")
-    bars = left.barh(
-        y,
-        [row["success_rate"] for row in rows],
-        height=0.53,
-        color=[BLUE if i == 0 else "#6BAED6" for i in y],
-        zorder=2,
-    )
-    left.bar_label(bars, [f"{r['successes']}/{r['episodes']}" for r in rows], padding=4, fontsize=8)
-    left.set(xlim=(0, 1.18), yticks=y, yticklabels=CONDITION_NAMES, xlabel="Success rate")
-    left.set_xticks([0, 0.25, 0.5, 0.75, 1])
-    left.xaxis.set_major_formatter(PercentFormatter(1))
-    left.invert_yaxis()
-    _heading(right, "B   Change from clean", grid="x")
-    values = [row["delta_pp"] for row in rows]
-    right.axvline(0, color=GREY, linewidth=0.8)
-    right.hlines(y, 0, values, color=GREY, linewidth=1)
-    right.scatter(values, y, c=[RED if value < 0 else BLUE for value in values], s=28, zorder=3)
-    for yi, value in zip(y, values):
-        label = f"{value:+g}" if value else "0"
-        right.annotate(
-            label,
-            (value, yi),
-            xytext=(-5 if value < 0 else 5, 0),
-            textcoords="offset points",
-            va="center",
-            ha="right" if value < 0 else "left",
-        )
-    bound = max(4, *(abs(v) for v in values))
-    right.set(
-        xlim=(min(0, *values) - 0.21 * bound, max(0, *values) + 0.30 * bound),
-        xlabel="Percentage-point change",
-    )
-    right.xaxis.set_major_locator(MaxNLocator(5, integer=True))
-    return fig
-
-
 def phase3_loss_figure(training):
     fig = _figure(
-        "Phase 3 | A100 flow-matching loss",
-        f"Matched {training['level']} checkpoint   ·   {training['optimizer_steps']} optimizer steps per arm",
+        "Phase 3 | Flow-matching loss",
+        f"{training['gpu']}   ·   {training['optimizer_steps']} optimizer steps per arm",
         3.8,
     )
     axes = fig.subplots(1, 2)
@@ -277,6 +228,9 @@ def phase3_loss_figure(training):
                 color=color,
                 linestyle=line,
                 marker=marker if key == "validation" else None,
+                markevery=20 if key == "validation" else None,
+                markersize=3,
+                linewidth=1,
             )
         axis.set(xlabel="Optimizer step", ylabel="Flow-matching loss")
         axis.xaxis.set_major_locator(MaxNLocator(integer=True))
@@ -284,7 +238,7 @@ def phase3_loss_figure(training):
         fig,
         [
             Line2D([0], [0], color=color, linestyle=line, marker=marker, label=label)
-            for label, (color, line, marker) in zip(ARMS.values(), styles)
+            for label, (color, line, marker) in zip(ARM_LABELS, styles)
         ],
     )
     return fig
@@ -292,40 +246,59 @@ def phase3_loss_figure(training):
 
 def phase3_evaluation_figure(data):
     fig = _figure(
-        "Phase 3 | Before and after fine-tuning",
-        "Paired Clean ID and three OOD conditions   ·   L4 closed-loop evaluation",
-        3.75,
+        "Phase 3 | Paired robustness after fine-tuning",
+        "LIBERO-Spatial on NVIDIA L4   ·   Matched tasks and initial states across policies",
+        3.95,
     )
-    axis = fig.subplots()
-    fig.subplots_adjust(left=0.10, right=0.971, bottom=0.18, top=0.71)
-    _heading(axis, "Task success")
-    coords = range(len(CONDITIONS))
-    conditions = [data["baseline"]] + [data["evaluation"][arm] for arm in ARMS]
-    labels = ["Base π0.5", *ARMS.values()]
+    axes = fig.subplots(1, 2, sharey=True, gridspec_kw={"width_ratios": (2, 1)})
+    fig.subplots_adjust(left=0.085, right=0.974, bottom=0.19, top=0.72, wspace=0.11)
+    suites = [data["baseline"], *(data["evaluation"][arm] for arm in ARMS)]
+    summary = [data["summary"][label] for label in ("baseline_pi05", *ARMS)]
+    labels = ["Base π0.5", *ARM_LABELS]
     legend = []
-    for i, (policy, label, color, hatch) in enumerate(
-        zip(conditions, labels, [GREY, BLUE, PURPLE], [None, None, "//"])
-    ):
-        scores = [policy[condition] for condition in CONDITIONS]
-        bars = _bars(
-            axis,
-            [x + (i - 1) * 0.235 for x in coords],
-            [r["success_rate"] for r in scores],
-            0.21,
-            color,
-            hatch,
-        )
-        axis.bar_label(
-            bars, [f"{r['successes']}/{r['episodes']}" for r in scores], padding=3, fontsize=7
-        )
-        legend.append(
-            Patch(
-                label=label, facecolor=color if not hatch else "white", edgecolor=color, hatch=hatch
+    panels = [
+        ("A   Success by condition", CONDITION_NAMES, CONDITIONS, suites),
+        (
+            "B   ID and pooled OOD",
+            ("Clean ID", "Pooled OOD"),
+            ("clean", "pooled_ood"),
+            summary,
+        ),
+    ]
+    for axis, (title, tick_labels, keys, policies) in zip(axes, panels):
+        _heading(axis, title)
+        coords = list(range(len(keys)))
+        for i, (policy, label, color, hatch) in enumerate(
+            zip(policies, labels, [GREY, BLUE, PURPLE], [None, None, "//"])
+        ):
+            scores = [policy[key] for key in keys]
+            bars = _bars(
+                axis,
+                [x + (i - 1) * 0.29 for x in coords],
+                [r["success_rate"] for r in scores],
+                0.21,
+                color,
+                hatch,
             )
-        )
-    axis.set(xticks=list(coords), xticklabels=CONDITION_NAMES, ylim=(0, 1.13))
-    axis.set_yticks([0, 0.25, 0.5, 0.75, 1])
-    axis.yaxis.set_major_formatter(PercentFormatter(1))
+            axis.bar_label(
+                bars,
+                [f"{r['successes']}/{r['episodes']}" for r in scores],
+                padding=3,
+                fontsize=6.2,
+            )
+            if axis is axes[0]:
+                legend.append(
+                    Patch(
+                        label=label,
+                        facecolor=color if not hatch else "white",
+                        edgecolor=color,
+                        hatch=hatch,
+                    )
+                )
+        axis.set(xticks=coords, xticklabels=tick_labels, ylim=(0, 1.13))
+        axis.set_yticks([0, 0.25, 0.5, 0.75, 1])
+    axes[0].set_ylabel("Success rate")
+    axes[0].yaxis.set_major_formatter(PercentFormatter(1))
     _legend(fig, legend)
     return fig
 
@@ -334,13 +307,9 @@ def write_figures(metrics, output):
     jobs = [
         (FIGURE_NAMES[0], phase2_figure, metrics["phase2"]),
         (FIGURE_NAMES[1], phase4_figure, metrics["phase4"]),
-        (FIGURE_NAMES[2], phase3_baseline_figure, metrics["phase3"]),
+        (FIGURE_NAMES[2], phase3_evaluation_figure, metrics["phase3"]),
+        (TRAINING_FIGURE, phase3_loss_figure, metrics["phase3"]["training"]),
     ]
-    phase3 = metrics["phase3"]
-    if phase3["training"] is not None:
-        jobs.append((TRAINING_FIGURE, phase3_loss_figure, phase3["training"]))
-    if phase3["evaluation"] is not None:
-        jobs.append((EVALUATION_FIGURE, phase3_evaluation_figure, phase3))
     with mpl.rc_context(STYLE):
         for filename, draw, data in jobs:
             fig = draw(data)

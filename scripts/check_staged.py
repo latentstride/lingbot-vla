@@ -12,8 +12,7 @@ MAX_BYTES = 5 * 1024 * 1024
 PHASE5_PNG = {
     "phase2-models.png",
     "phase3-ood.png",
-    "phase3-loss.png",
-    "phase3-id-ood.png",
+    "phase3-loss-curves.png",
     "phase4-realtime.png",
 }
 PHASE5_GIF = {"task-2-init-0-delay-200ms.gif", "task-4-init-0-delay-200ms.gif"}
@@ -61,6 +60,7 @@ LOCAL_PATH = re.compile(
     r"""(?i)(?<![A-Za-z0-9/])(?:/(?:Users|home|private/var/folders|opt/anaconda3)/[^\s'"|)]+|"""
     r"""[A-Z]:[\\/](?:Users|Documents and Settings)[\\/][^\s'"|)]+)"""
 )
+EMAIL = re.compile(r"(?<![\w./])\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 
 
 def git(*args):
@@ -185,6 +185,11 @@ def scan(path, blob):
         result.append("possible committed credential")
     if LOCAL_PATH.search(source):
         result.append("machine-local absolute path")
+    if any(
+        not address.lower().endswith("@users.noreply.github.com")
+        for address in EMAIL.findall(source)
+    ):
+        result.append("email address outside GitHub noreply domain")
     if parsed.suffix == ".ipynb":
         try:
             notebook = json.loads(source)

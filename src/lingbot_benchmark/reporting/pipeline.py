@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from ..eval.storage import atomic_write
+from ..eval.storage import atomic_write, digest
 from ..protocol import require
 from .data import Inputs, gather
-from .figures import EVALUATION_FIGURE, FIGURE_NAMES, TRAINING_FIGURE, write_figures
+from .figures import FIGURE_NAMES, TRAINING_FIGURE, write_figures
 from .markdown import readme_results, with_generated_section
 from .media import check_gif, export_gif, load_clips
 
@@ -17,13 +18,9 @@ ASSETS = Path("docs/assets")
 SUMMARY = "phase5-metrics.json"
 
 
-def _figure_files(data):
-    stems = list(FIGURE_NAMES)
-    if data["phase3"]["training"] is not None:
-        stems.append(TRAINING_FIGURE)
-    if data["phase3"]["evaluation"] is not None:
-        stems.append(EVALUATION_FIGURE)
-    return {f"{stem}.{extension}" for stem in stems for extension in ("svg", "png")}
+def _asset_digests(assets, figures, demos):
+    paths = figures | {demo["gif"] for demo in demos}
+    return {name: digest((assets / name).read_bytes()) for name in sorted(paths)}
 
 
 def _verify_assets(assets, expected, demos):
@@ -47,9 +44,6 @@ def generate(drive_root, repo_root, *, ffmpeg="ffmpeg", check=False):
     metrics["demos"] = [demo for demo, _ in clips]
     metrics["sources"] = inputs.sources
     assets = repo_root / ASSETS
-    summary = (
-        json.dumps(metrics, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
-    ).encode()
     documents = {
         repo_root / "README.md": readme_results(metrics),
     }
@@ -57,14 +51,22 @@ def generate(drive_root, repo_root, *, ffmpeg="ffmpeg", check=False):
         path: with_generated_section(path.read_text(encoding="utf-8"), content).encode("utf-8")
         for path, content in documents.items()
     }
-    expected = _figure_files(metrics)
-    stale = {
-        f"{stem}.{ext}" for stem in (TRAINING_FIGURE, EVALUATION_FIGURE) for ext in ("svg", "png")
-    } - expected
+    for path, content in generated.items():
+        placeholder = re.search(rb"\bTBD\b|pending\s+A100", content, flags=re.IGNORECASE)
+        require(placeholder is None, f"Unresolved report placeholder in {path.name}")
+    expected = {
+        f"{stem}.{extension}"
+        for stem in (*FIGURE_NAMES, TRAINING_FIGURE)
+        for extension in ("svg", "png")
+    }
+    stale = {f"{stem}.{ext}" for stem in ("phase3-loss", "phase3-id-ood") for ext in ("svg", "png")}
     if check:
+        summary = (assets / SUMMARY).read_bytes()
+        metrics["assets"] = _asset_digests(assets, expected, metrics["demos"])
         require(
-            (assets / SUMMARY).read_bytes() == summary, "Metrics JSON differs from Drive inputs"
+            metrics["assets"] == json.loads(summary)["assets"], "Generated asset digest differs"
         )
+        require(summary == _metrics_bytes(metrics), "Metrics JSON differs from Drive inputs")
         for path, data in generated.items():
             require(path.read_bytes() == data, f"{path.name} differs from Drive inputs")
         require(
@@ -81,12 +83,19 @@ def generate(drive_root, repo_root, *, ffmpeg="ffmpeg", check=False):
             export_gif(mp4, work / demo["gif"], ffmpeg)
             mp4.unlink()
         _verify_assets(work, expected, metrics["demos"])
+        metrics["assets"] = _asset_digests(work, expected, metrics["demos"])
         for path in sorted(work.iterdir()):
             atomic_write(assets / path.name, path.read_bytes())
-        atomic_write(assets / SUMMARY, summary)
+        atomic_write(assets / SUMMARY, _metrics_bytes(metrics))
         for name in stale:
             (assets / name).unlink(missing_ok=True)
         for path, data in generated.items():
             if path.read_bytes() != data:
                 atomic_write(path, data)
     return metrics
+
+
+def _metrics_bytes(metrics):
+    return (
+        json.dumps(metrics, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    ).encode()

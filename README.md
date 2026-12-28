@@ -26,13 +26,15 @@ flowchart LR
     DRIVE -->|"mounted log exports"| REPORT
 ```
 
-模型服务各用独立环境，GPU 评测时同一会话只启动一个策略。客户端按固定模拟步交付动作，真实推理时间单独计量。Phase 3 的评测沿用配对官方初始态，各 OOD 条件只改变一类因素。[协议与控制时序](docs/protocol.md) · [Phase 3 扰动及数据划分](https://github.com/latentstride/lingbot-vla/blob/884c6fcef18a157aa39020bd50833a6a052f83eb/docs/phase3-launch-request.md)
+模型服务各用独立环境，GPU 评测时同一会话只启动一个策略。客户端按固定模拟步交付动作，真实推理时间单独计量。Phase 3 的评测沿用配对官方初始态，各 OOD 条件只改变一类因素。[协议与控制时序](docs/protocol.md) · [Phase 3 扰动及数据划分](docs/phase3-launch-request.md)
 
 <!-- phase5-results:start -->
 
 ## 实测结果 · Results
 
 表格和图表由 Drive 日志重算。输入路径与 SHA-256 随聚合结果保存。[可溯源指标 JSON](docs/assets/phase5-metrics.json)
+
+The measured benchmarks used a single NVIDIA L4 per run. Phase 1 verified the NVIDIA EGL and simulator path. On the matched Phase 2 tasks, π0.5 succeeded on 25/25 (100.0%) and LingBot-VLA on 20/25 (80.0%). Phase 4 measured 149/180 (82.8%) across the three controllers and four delay settings.
 
 ### Phase 1 · LIBERO/EGL 连通性
 
@@ -56,18 +58,32 @@ flowchart LR
 
 ### Phase 3 · OOD 基线与微调消融
 
-| 条件 | π0.5 基线 | 相对 Clean（百分点） | Arm A 微调 | Arm B 微调 |
+| 条件 / Condition | Base π0.5 | Arm A `vlm_lora` | Arm B `expert_only` |
+| --- | ---: | ---: | ---: |
+| clean | 25/25 (100.0%) | 24/25 (96.0%) · -4.0 pp | 25/25 (100.0%) · +0.0 pp |
+| pos_shift | 22/25 (88.0%) | 19/25 (76.0%) · -12.0 pp | 22/25 (88.0%) · +0.0 pp |
+| lighting_color | 25/25 (100.0%) | 25/25 (100.0%) · +0.0 pp | 25/25 (100.0%) · +0.0 pp |
+| distractor | 25/25 (100.0%) | 25/25 (100.0%) · +0.0 pp | 25/25 (100.0%) · +0.0 pp |
+| Pooled OOD | 72/75 (96.0%) | 69/75 (92.0%) | 72/75 (96.0%) |
+
+300 条评测记录按扰动条件、任务及初始态配对，微调臂的百分点变化均相对底座。Pooled OOD 合并三个扰动条件。Clean 是本次微调的同分布保留检查，官方底座已经过 LIBERO 后训练。
+
+![Phase 3 三种策略的四条件对比及 Clean / Pooled OOD](docs/assets/phase3-ood.svg)
+
+仅用 120 条演示做增量后训练时，冻结 VLM、仅更新动作专家与动作头的 `expert_only` 在未参与微调的任务上与底座取得相同的 Clean 成功率 **100%** 和汇总 OOD 成功率 **96%**。同时开放 rank-16 VLM LoRA 的 `vlm_lora` 固定验证损失略低（0.01291 vs 0.01313），但位置偏移成功率较底座和 Arm B 均低 **12 个百分点**。配对精确 McNemar 检验对底座 / Arm B 的 p 值分别为 **0.25 / 0.375**。该条件只有 25 对，两项比较分别有 3 和 5 对结果不一致，检验力有限。这一结果与小样本后训练中的轻度 VLM 表征漂移相符。实验只测量了损失和闭环表现。
+
+With 120 training demonstrations, freezing the VLM preserved the base policy’s **100% Clean** and **96% pooled OOD** success on tasks held out from this fine-tuning run. Rank-16 VLM LoRA reached a slightly lower fixed validation loss (0.01291 vs 0.01313), while position-shift success fell **12 percentage points** versus both comparators. Exact paired McNemar p-values were **0.25 / 0.375** versus the base and Arm B, respectively. The small number of discordant pairs limits power. The pattern is consistent with mild representation drift. The experiment measured loss and closed-loop success.
+
+两臂各在单卡 **NVIDIA L4 24 GB** （2.73 CU/h）完成 **200** 个优化器步。训练及固定验证取自套件任务 `[1, 3, 5, 7, 9]` 的 120 / 30 条互斥演示。闭环评测使用本次后训练未见的任务 `[0, 2, 4, 6, 8]` 各 5 个官方初始态。固定验证使用一个从演示中留出的训练侧样本。
+
+| 训练臂 / Arm | 可训练参数 / Trainable | 峰值 / Peak (MB) | 热步均值 / P95 (s) | 固定验证损失 / Fixed validation loss |
 | --- | ---: | ---: | ---: | ---: |
-| clean | 25/25 (100.0%) | +0.0 | TBD (pending A100 Stage 3.1C/3.2) | TBD (pending A100 Stage 3.1C/3.2) |
-| pos_shift | 22/25 (88.0%) | -12.0 | TBD (pending A100 Stage 3.1C/3.2) | TBD (pending A100 Stage 3.1C/3.2) |
-| lighting_color | 25/25 (100.0%) | +0.0 | TBD (pending A100 Stage 3.1C/3.2) | TBD (pending A100 Stage 3.1C/3.2) |
-| distractor | 25/25 (100.0%) | +0.0 | TBD (pending A100 Stage 3.1C/3.2) | TBD (pending A100 Stage 3.1C/3.2) |
+| Arm A `vlm_lora` | 457,967,648 | 17,448.3 | 0.754 / 0.692 | 0.022605 → 0.012912 (42.9% ↓) |
+| Arm B `expert_only` | 430,098,464 | 17,442.0 | 0.662 / 0.652 | 0.022690 → 0.013128 (42.1% ↓) |
 
-基线数据来自 `runs/phase3/baseline_pi05/<condition>/episodes.jsonl`。
+![Phase 3 流匹配训练损失与固定验证损失](docs/assets/phase3-loss-curves.svg)
 
-![Phase 3 成功率和相对 Clean 掉点](docs/assets/phase3-ood.svg)
-
-**训练与验证损失**　TBD (pending A100 Stage 3.1C/3.2)
+评测与训练分别来自 `runs/phase3/<model>/<condition>/episodes.jsonl` 与 `checkpoints/phase3/<arm>/steps.jsonl`。两者均与正式对比报告校验。
 
 ### Phase 4 · 延迟注入与三种控制器
 
@@ -99,10 +115,17 @@ flowchart LR
 
 | 阶段 | 已入账（CU） | 口径 |
 | --- | ---: | ---: |
+| Phase 0 / 5 | 0.00 | 本地 CPU 开发与报告 |
 | Phase 1 | 0.22 | 累计，含诊断 |
 | Phase 2 | 3.13 | 累计，正式评测 1.91 |
-| Phase 3 | 1.64 | 账本已记，L4 基线 1.59 |
+| Phase 3 | 9.34 | 含 L4 基线 1.59、正式训练 3.25（含重试）及正式评测 3.46 |
 | Phase 4 | 3.05 | Smoke 0.65，正式评测 2.40 |
+| 未分摊扣减 / Unattributed | 0.76 | 项目总扣减中未计入各阶段的部分 |
+| 项目总扣减 / Total | 16.50 | 含未分摊扣减 |
+
+Phase 0–5 合计 **16.50 CU**，规划上限 **73.00 CU**。
+
+Phases 0–5 used **16.50 CU** against a planned cap of **73.00 CU**.
 
 账面扣减来自 `manifests/budget_ledger.json`。Phase 5 从本机挂载读取日志并生成产物。
 
@@ -116,9 +139,11 @@ flowchart LR
 uv run --locked python scripts/generate_phase5_artifacts.py --drive-root "$DRIVE_ROOT"
 ```
 
-命令读取 Drive 并写入本地 `docs/assets/` 与文档的自动生成段落。加 `--check` 可用同一批源文件逐项复核生成的数值和文档。图表提供 SVG 与 300 dpi PNG，演示 GIF 由校验过的 MP4 转码并循环播放。图内用英文标签，中文说明随报告提供。
+命令读取 Drive 并写入本地 `docs/assets/` 与文档的自动生成段落。加 `--check` 可复核指标、文档以及输入和生成文件的 SHA-256。图表提供 SVG 与 300 dpi PNG，演示 GIF 由校验过的 MP4 转码并循环播放。
 
-Phase 3 的 A100 曲线由两臂 `steps.jsonl` 与已完成的 `stage31_gate.json` 或 `training_formal.json` 触发。微调后对照图还需要两臂的正式 checkpoint 回执与全部配对评测日志。待定状态使用 `TBD (pending A100 Stage 3.1C/3.2)`，即使只完成冒烟也会单独标明。新日志落盘后重跑同一命令会刷新表格、数字和图表。
+Phase 5 使用完整的 Phase 3 正式产物，包括两臂的 `steps.jsonl`、最终 checkpoint 完成回执、全部配对评测日志、`training_formal.json`、`comparison.json` 和算力账本。生成和核验均在本机执行。
+
+Run the same command against the mounted Drive to rebuild the figures and result sections locally. Use `--check` to verify the source and asset SHA-256 digests and the generated text.
 
 **仅验证代码与协议。** CPU Mock 使用合成轨迹，可在本地练习实验工作流。
 
@@ -132,7 +157,7 @@ uv run --locked ruff format --check .
 uv run --locked python scripts/check_staged.py --all-tracked
 ```
 
-Phase 4 视频测试还需要带 libx264、drawtext 的 FFmpeg、FFprobe 与系统字体。已获批的硬件复现实验可按阶段使用仓库的环境锁、配置和 Notebook。[Phase 1 环境核验](docs/phase1.md) · [Phase 2 复现说明](docs/phase2-launch-request.md) · [Phase 4 复现说明](docs/phase4-launch-request.md)
+Phase 4 视频测试还需要带 libx264、drawtext 的 FFmpeg、FFprobe 与系统字体。已获批的硬件复现实验可按阶段使用仓库的环境锁、配置和 Notebook。[Phase 1 环境核验](docs/phase1.md) · [Phase 2 复现说明](docs/phase2-launch-request.md) · [Phase 3 复现说明](docs/phase3-launch-request.md) · [Phase 4 复现说明](docs/phase4-launch-request.md)
 
 ## 权重与许可 · Weights and terms
 

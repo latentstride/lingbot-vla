@@ -12,6 +12,11 @@ from .checkpoint import file_sha, read_receipt
 from .train import CHECKPOINT_EVERY
 
 
+def mcnemar_exact(gains, losses):
+    n = gains + losses
+    return min(1, 2 * sum(math.comb(n, i) for i in range(min(gains, losses) + 1)) / 2**n)
+
+
 def load_suite(root):
     result = {}
     expected = {(task, init) for task in CORE.task_ids for init in CORE.init_states}
@@ -70,8 +75,6 @@ def compare(left, right, *, same_axis):
         right_rate += new
         gains += (not old) and new
         losses += old and (not new)
-    n = gains + losses
-    exact = min(1, 2 * sum(math.comb(n, i) for i in range(min(gains, losses) + 1)) / 2**n)
     return {
         "episodes": len(left),
         "original_successes": left_rate,
@@ -79,7 +82,7 @@ def compare(left, right, *, same_axis):
         "discordant_gains": gains,
         "discordant_losses": losses,
         "delta_percentage_points": 100 * (right_rate - left_rate) / len(left),
-        "paired_exact_p": exact,
+        "paired_exact_p": mcnemar_exact(gains, losses),
     }
 
 

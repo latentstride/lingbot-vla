@@ -7,7 +7,6 @@ from .data import (
     LEDGER,
     MODE_LABELS,
     MODEL_LABELS,
-    PENDING,
     PHASE1,
     PHASE2,
     PHASE3,
@@ -60,33 +59,116 @@ def _phase2_table(phase2):
     )
 
 
+def _phase3_takeaway(phase3):
+    training = phase3["training"]
+    a, b = (training["arms"][key]["validation"][-1]["loss"] for key in ARMS)
+    scores = phase3["summary"]["expert_only"]
+    shifted = phase3["evaluation"]["vlm_lora"]["pos_shift"]
+    ab = phase3["arm_a_vs_b"]["pos_shift"]
+    split = training["split"]
+    low_power = f"{shifted['paired_exact_p']:g} / {ab['paired_exact_p']:g}"
+    return (
+        f"仅用 {split['train_demonstrations']} 条演示做增量后训练时，冻结 VLM、仅更新动作专家与动作头的 "
+        f"`expert_only` 在未参与微调的任务上与底座取得相同的 Clean 成功率 "
+        f"**{scores['clean']['success_rate']:.0%}** 和汇总 OOD 成功率 "
+        f"**{scores['pooled_ood']['success_rate']:.0%}**。"
+        f"同时开放 rank-16 VLM LoRA 的 `vlm_lora` 固定验证损失略低（{a:.5f} vs {b:.5f}），"
+        f"但位置偏移成功率较底座和 Arm B 均低 **{abs(shifted['delta_pp']):g} 个百分点**。"
+        f"配对精确 McNemar 检验对底座 / Arm B 的 p 值分别为 **{low_power}**。"
+        f"该条件只有 {phase3['evaluation']['vlm_lora']['pos_shift']['episodes']} 对，"
+        f"两项比较分别有 {shifted['paired_gains'] + shifted['paired_losses']} 和 "
+        f"{ab['paired_gains'] + ab['paired_losses']} 对结果不一致，检验力有限。"
+        "这一结果与小样本后训练中的轻度 VLM 表征漂移相符。实验只测量了损失和闭环表现。"
+        "\n\n"
+        f"With {split['train_demonstrations']} training demonstrations, freezing the VLM preserved "
+        f"the base policy’s **{scores['clean']['success_rate']:.0%} Clean** and "
+        f"**{scores['pooled_ood']['success_rate']:.0%} pooled OOD** success on tasks held out "
+        f"from this fine-tuning run. Rank-16 VLM LoRA reached a slightly lower fixed validation loss "
+        f"({a:.5f} vs {b:.5f}), while position-shift success fell "
+        f"**{abs(shifted['delta_pp']):g} percentage points** versus both comparators. "
+        f"Exact paired McNemar p-values were **{low_power}** versus the base and Arm B, respectively. "
+        "The small number of discordant pairs limits power. The pattern is consistent with mild "
+        "representation drift. The experiment measured loss and closed-loop success."
+    )
+
+
+def _phase3_training(phase3):
+    training = phase3["training"]
+    split = training["split"]
+    rows = []
+    for key, label in ARMS.items():
+        arm = training["arms"][key]
+        validation = arm["validation"]
+        rows.append(
+            (
+                f"{label} `{key}`",
+                f"{arm['trainable_parameters']:,}",
+                f"{arm['peak_vram_mb']:,.1f}",
+                f"{arm['hot_mean_step_seconds']:.3f} / {arm['hot_p95_step_seconds']:.3f}",
+                f"{validation[0]['loss']:.6f} → {validation[-1]['loss']:.6f} "
+                f"({arm['validation_reduction']:.1%} ↓)",
+            )
+        )
+    return "\n\n".join(
+        [
+            f"两臂各在单卡 **{training['gpu']} {training['gpu_capacity_mb'] / 1000:.0f} GB** "
+            f"（{training['rate_cu_per_hour']:.2f} CU/h）完成 **{training['optimizer_steps']}** 个优化器步。"
+            f"训练及固定验证取自套件任务 `{split['training_task_ids']}` 的 "
+            f"{split['train_demonstrations']} / {split['validation_demonstrations']} 条互斥演示。"
+            f"闭环评测使用本次后训练未见的任务 `{split['evaluation_task_ids']}` 各 "
+            f"{len(split['initial_states'])} 个官方初始态。固定验证使用一个从演示中留出的训练侧样本。",
+            _table(
+                (
+                    "训练臂 / Arm",
+                    "可训练参数 / Trainable",
+                    "峰值 / Peak (MB)",
+                    "热步均值 / P95 (s)",
+                    "固定验证损失 / Fixed validation loss",
+                ),
+                rows,
+            ),
+        ]
+    )
+
+
 def _phase3_sections(phase3):
-    baseline, training, evaluation = (phase3[k] for k in ("baseline", "training", "evaluation"))
+    baseline, evaluation, summary = (phase3[k] for k in ("baseline", "evaluation", "summary"))
     rows = [
         (
             condition,
             _rate(baseline[condition]),
-            f"{baseline[condition]['delta_pp']:+.1f}",
-            *[_rate(evaluation[arm][condition]) if evaluation else PENDING for arm in ARMS],
+            *(
+                f"{_rate(evaluation[arm][condition])} · {evaluation[arm][condition]['delta_pp']:+.1f} pp"
+                for arm in ARMS
+            ),
         )
         for condition in CONDITIONS
     ]
-    parts = [
-        _table(("条件", "π0.5 基线", "相对 Clean（百分点）", "Arm A 微调", "Arm B 微调"), rows),
-        f"基线数据来自 `{PHASE3}/baseline_pi05/<condition>/episodes.jsonl`。",
-        "![Phase 3 成功率和相对 Clean 掉点](docs/assets/phase3-ood.svg)",
-    ]
-    if training is None:
-        parts.append(f"**训练与验证损失**　{PENDING}")
-    else:
-        scope = "正式训练" if training["level"] == "formal" else "Stage 3.1C 冒烟"
-        parts.append(f"**A100 {scope}**　两臂各完成 {training['optimizer_steps']} 个优化器步。")
-        parts.append("![A100 两臂训练损失和固定验证样本损失](docs/assets/phase3-loss.svg)")
-        parts.append("训练数据来自 `checkpoints/phase3/<arm>/steps.jsonl` 和对应的 A100 回执。")
-    if evaluation is not None:
-        parts.append("![Arm A、Arm B 与底座的配对 ID/OOD 成功率](docs/assets/phase3-id-ood.svg)")
-        parts.append(f"微调后数据来自 `{PHASE3}/<arm>/<condition>/episodes.jsonl`。")
-    return "\n\n".join(parts)
+    rows.append(
+        (
+            "Pooled OOD",
+            _rate(summary["baseline_pi05"]["pooled_ood"]),
+            *(_rate(summary[arm]["pooled_ood"]) for arm in ARMS),
+        )
+    )
+    episodes = sum(
+        row["episodes"] for suite in (baseline, *evaluation.values()) for row in suite.values()
+    )
+    return "\n\n".join(
+        [
+            _table(
+                ("条件 / Condition", "Base π0.5", "Arm A `vlm_lora`", "Arm B `expert_only`"), rows
+            ),
+            f"{episodes} 条评测记录按扰动条件、任务及初始态配对，微调臂的百分点变化均相对底座。"
+            "Pooled OOD 合并三个扰动条件。Clean 是本次微调的同分布保留检查，官方底座已经过 LIBERO 后训练。",
+            "![Phase 3 三种策略的四条件对比及 Clean / Pooled OOD](docs/assets/phase3-ood.svg)",
+            _phase3_takeaway(phase3),
+            _phase3_training(phase3),
+            "![Phase 3 流匹配训练损失与固定验证损失](docs/assets/phase3-loss-curves.svg)",
+            f"评测与训练分别来自 `{PHASE3}/<model>/<condition>/episodes.jsonl` 与 "
+            "`checkpoints/phase3/<arm>/steps.jsonl`。两者均与正式对比报告校验。",
+        ]
+    )
 
 
 def _phase4_table(phase4):
@@ -106,6 +188,7 @@ def _budget_table(budget):
     return _table(
         ("阶段", "已入账（CU）", "口径"),
         [
+            ("Phase 0 / 5", "0.00", "本地 CPU 开发与报告"),
             ("Phase 1", f"{budget['phase1_cu']:.2f}", "累计，含诊断"),
             (
                 "Phase 2",
@@ -115,14 +198,31 @@ def _budget_table(budget):
             (
                 "Phase 3",
                 f"{budget['phase3_recorded_cu']:.2f}",
-                f"账本已记，L4 基线 {budget['phase3_baseline_cu']:.2f}",
+                f"含 L4 基线 {budget['phase3_baseline_cu']:.2f}、正式训练 {budget['phase3_formal_train_cu']:.2f}"
+                f"（含重试）及正式评测 {budget['phase3_formal_eval_cu']:.2f}",
             ),
             (
                 "Phase 4",
                 f"{budget['phase4_cu']:.2f}",
                 f"Smoke {budget['phase4_smoke_cu']:.2f}，正式评测 {budget['phase4_formal_cu']:.2f}",
             ),
+            (
+                "未分摊扣减 / Unattributed",
+                f"{budget['unattributed_cu']:.2f}",
+                "项目总扣减中未计入各阶段的部分",
+            ),
+            ("项目总扣减 / Total", f"{budget['displayed_total_cu']:.2f}", "含未分摊扣减"),
         ],
+    )
+
+
+def _budget_summary(budget):
+    return (
+        f"Phase 0–5 合计 **{budget['displayed_total_cu']:.2f} CU**，"
+        f"规划上限 **{budget['planned_limit_cu']:.2f} CU**。"
+        "\n\n"
+        f"Phases 0–5 used **{budget['displayed_total_cu']:.2f} CU** against "
+        f"a planned cap of **{budget['planned_limit_cu']:.2f} CU**."
     )
 
 
@@ -140,6 +240,7 @@ def readme_results(metrics):
         for r in p1["episodes"]
     ]
     ordinary, guided = (p4["inference"][key] for key in ("ordinary", "guided"))
+    pi05, lingbot = (p2[key] for key in MODEL_LABELS)
     boundary = DELAYS[-1]
     demos = [
         f"**Task {demo['task_id']} · {demo['delay_ms']} ms**\n\n"
@@ -150,6 +251,10 @@ def readme_results(metrics):
         [
             "## 实测结果 · Results",
             "表格和图表由 Drive 日志重算。输入路径与 SHA-256 随聚合结果保存。[可溯源指标 JSON](docs/assets/phase5-metrics.json)",
+            f"The measured benchmarks used a single NVIDIA L4 per run. Phase 1 verified the NVIDIA "
+            f"EGL and simulator path. On the matched Phase 2 tasks, π0.5 succeeded on "
+            f"{_rate(pi05['overall'])} and LingBot-VLA on {_rate(lingbot['overall'])}. "
+            f"Phase 4 measured {_rate(p4['overall'])} across the three controllers and four delay settings.",
             "### Phase 1 · LIBERO/EGL 连通性",
             _table(
                 ("初始态", "稳定步", "策略步", "结束原因", "墙钟耗时（s）", "峰值显存（MB）"), smoke
@@ -173,6 +278,7 @@ def readme_results(metrics):
             *demos,
             "### 算力账单 · Compute",
             _budget_table(metrics["budget"]),
+            _budget_summary(metrics["budget"]),
             f"账面扣减来自 `{LEDGER}`。Phase 5 从本机挂载读取日志并生成产物。",
         ]
     )
