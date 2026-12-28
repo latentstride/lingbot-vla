@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -256,6 +257,44 @@ def test_colab_model_source_matches_policy_config(monkeypatch):
         spec = model_config(REPO, model)
         assert url == spec["source"] + ".git"
         assert revision == spec["code_rev"]
+
+
+def test_phase2_drive_previous_name_requires_verified_asset(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    cache = import_module("phase2_cache")
+    body = b"trusted model asset"
+    sha256 = hashlib.sha256(body).hexdigest()
+    entry = {
+        "path": "weights/params/blob",
+        "bytes": len(body),
+        "method": "sha256",
+        "checksum": sha256,
+    }
+    marker = tmp_path / "verified.json"
+    cache.stamp(
+        marker,
+        {
+            "manifest_sha256": "pinned",
+            "files": {entry["path"]: {"bytes": len(body), "sha256": sha256}},
+        },
+    )
+    monkeypatch.setattr(cache, "asset_paths", lambda *_: ([entry], "pinned", marker))
+    runtime = tmp_path / "runtime"
+    monkeypatch.setattr(cache, "runtime_root", lambda _: runtime)
+    path = cache.asset_destination(tmp_path, "pi05", entry)
+    path.parent.mkdir(parents=True)
+    previous = path.with_suffix(".partial")
+    previous.write_bytes(body)
+    deadline = monotonic() + 5
+
+    cache.cache_assets(REPO, tmp_path, "pi05", deadline)
+    cache.restore_assets(REPO, tmp_path, "pi05", deadline)
+    assert (runtime / entry["path"]).read_bytes() == body
+    previous.write_bytes(b"x" * len(body))
+    with pytest.raises(ValueError, match="integrity"):
+        cache.restore_assets(REPO, tmp_path, "pi05", deadline)
+    with pytest.raises(ValueError, match="checksum"):
+        cache.cache_assets(REPO, tmp_path, "pi05", deadline)
 
 
 def test_phase2_budget_and_integrity_guards(tmp_path, monkeypatch):

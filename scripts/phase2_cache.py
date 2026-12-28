@@ -326,13 +326,31 @@ def asset_destination(project, model, item):
     return project / "cache" / category / "phase2" / model / relative
 
 
+def cached_asset_path(path):
+    # Drive may expose the previous name after a large upload is renamed in the cloud.
+    previous = path.with_suffix(path.suffix + ".partial")
+    if not path.is_file() and previous.is_file():
+        print(f"Validating Drive rename alias for {path.name}")
+        return previous
+    return path
+
+
 def cache_assets(repo, project, model, deadline):
     entries, manifest_digest, marker = asset_paths(repo, project, model)
+    cached = json.loads(marker.read_text()) if marker.is_file() else {}
+    cached_files = cached["files"] if cached.get("manifest_sha256") == manifest_digest else {}
     verified = {}
     for entry in entries:
         destination = asset_destination(project, model, entry)
-        if destination.is_file():
-            verified[entry["path"]] = verify_asset(destination, entry, deadline)
+        receipt = cached_files.get(entry["path"])
+        source = cached_asset_path(destination) if receipt else destination
+        if source.is_file():
+            values = verify_asset(source, entry, deadline)
+            if source != destination and values != receipt:
+                raise ValueError(
+                    f"Drive rename alias does not match the verified receipt: {source}"
+                )
+            verified[entry["path"]] = values
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
         print(f"{model}: download and verify {entry['path']} ({entry['bytes']:,} bytes)")
@@ -382,6 +400,5 @@ def restore_assets(repo, project, model, deadline):
         receipt = verified["files"][entry["path"]]
         if receipt["bytes"] != entry["bytes"]:
             raise ValueError("Cached asset size disagrees with upstream metadata")
-        copy_verified(
-            asset_destination(project, model, entry), root / entry["path"], receipt, deadline
-        )
+        source = cached_asset_path(asset_destination(project, model, entry))
+        copy_verified(source, root / entry["path"], receipt, deadline)
