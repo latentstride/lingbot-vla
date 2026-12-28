@@ -3,10 +3,20 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import struct
 import subprocess
+import zlib
 from pathlib import PurePosixPath
 
 MAX_BYTES = 5 * 1024 * 1024
+PHASE5_PNG = {
+    "phase2-models.png",
+    "phase3-ood.png",
+    "phase3-loss.png",
+    "phase3-id-ood.png",
+    "phase4-realtime.png",
+}
+PHASE5_GIF = {"task-2-init-0-delay-200ms.gif", "task-4-init-0-delay-200ms.gif"}
 FORBIDDEN_SUFFIXES = {
     ".safetensors",
     ".ckpt",
@@ -57,6 +67,91 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
+def clean_png(blob):
+    """Accept bounded RGB(A) plots with no text, profile, or appended payload."""
+    if not blob.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    offset, chunks = 8, []
+    while len(blob) - offset >= 12:
+        size, kind = struct.unpack_from(">I4s", blob, offset)
+        stop = offset + 8 + size
+        if stop + 4 > len(blob) or kind not in (b"IHDR", b"pHYs", b"IDAT", b"IEND"):
+            return False
+        (crc,) = struct.unpack_from(">I", blob, stop)
+        if zlib.crc32(blob[offset + 4 : stop]) != crc:
+            return False
+        chunks.append(kind)
+        if kind == b"IHDR":
+            if size != 13:
+                return False
+            width, height, depth, color, compress, filter_mode, interlace = struct.unpack_from(
+                ">IIBBBBB", blob, offset + 8
+            )
+            if not (
+                0 < width <= 4096
+                and 0 < height <= 4096
+                and depth == 8
+                and color in (2, 6)
+                and (compress, filter_mode, interlace) == (0, 0, 0)
+            ):
+                return False
+        if kind == b"pHYs" and size != 9:
+            return False
+        if kind == b"IEND":
+            order = b"".join(chunks)
+            return (
+                size == 0
+                and stop + 4 == len(blob)
+                and bool(re.fullmatch(rb"IHDR(?:pHYs)?(?:IDAT)+IEND", order))
+            )
+        offset = stop + 4
+    return False
+
+
+def _gif_subblocks(blob, offset):
+    while offset < len(blob):
+        size = blob[offset]
+        if size == 0:
+            return offset + 1
+        offset += 1 + size
+    return len(blob)
+
+
+def clean_gif(blob):
+    """Accept image blocks, frame timing and infinite-loop metadata only."""
+    if not blob.startswith(b"GIF89a") or len(blob) < 14:
+        return False
+    width, height, packed = struct.unpack_from("<HHB", blob, 6)
+    if not (0 < width <= 768 and 0 < height <= 304):
+        return False
+    offset = 13 + (3 << ((packed & 7) + 1) if packed & 128 else 0)
+    loop = b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    if blob[offset : offset + len(loop)] != loop:
+        return False
+    offset += len(loop)
+    frames = 0
+    while offset < len(blob):
+        if blob[offset] == 0x3B:
+            return offset + 1 == len(blob) and frames > 1
+        if (
+            blob[offset : offset + 3] == b"\x21\xf9\x04"
+            and blob[offset + 7 : offset + 8] == b"\x00"
+        ):
+            offset += 8
+            continue
+        if blob[offset] != 0x2C or offset + 10 >= len(blob):
+            return False
+        x, y, w, h, packed = struct.unpack_from("<HHHHB", blob, offset + 1)
+        if not (0 < w <= width - x and 0 < h <= height - y):
+            return False
+        offset += 10 + (3 << ((packed & 7) + 1) if packed & 128 else 0)
+        if offset >= len(blob) or not 2 <= blob[offset] <= 8:
+            return False
+        offset = _gif_subblocks(blob, offset + 1)
+        frames += 1
+    return False
+
+
 def scan(path, blob):
     parsed = PurePosixPath(path)
     name = parsed.name.lower()
@@ -74,6 +169,12 @@ def scan(path, blob):
         return result + ["blob exceeds 5 MiB"]
     if LOCAL_PATH.search(path):
         result.append("machine-local absolute path")
+    if parsed.parent == PurePosixPath("docs/assets"):
+        if parsed.name in PHASE5_PNG:
+            return result if clean_png(blob) else result + ["invalid Phase 5 figure PNG"]
+        if parsed.name in PHASE5_GIF:
+            valid = len(blob) < 3 * 1024 * 1024 and clean_gif(blob)
+            return result if valid else result + ["invalid or oversized Phase 5 demo GIF"]
     try:
         source = blob.decode("utf-8")
     except UnicodeDecodeError:

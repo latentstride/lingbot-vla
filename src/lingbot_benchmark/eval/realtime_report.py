@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from itertools import product
+from math import fsum
 from os.path import relpath
 from statistics import mean
 
@@ -28,7 +29,7 @@ def cell_metrics(rows):
         "mean_completion_steps": _mean(row["steps"] for row in successes),
         "mean_episode_steps": mean(row["steps"] for row in rows),
         "mean_sim_time_s": mean(row["sim_time_s"] for row in rows),
-        "total_sim_time_s": sum(row["sim_time_s"] for row in rows),
+        "total_sim_time_s": fsum(row["sim_time_s"] for row in rows),
         "mean_tcp_jerk_rms_m_s3": _mean(row["jerk_rms_m_s3"] for row in rows),
         "mean_control_delta_rms": _mean(row["control_delta_rms"] for row in rows),
         "mean_hold_steps": mean(row["hold_steps"] for row in rows),
