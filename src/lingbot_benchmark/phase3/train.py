@@ -108,7 +108,8 @@ def train(args):
     prior = steps[-1] if steps else 0
     require(prior <= args.steps, "Requested optimizer count precedes the checkpoint")
     journal = root / "steps.jsonl"
-    reopen_journal(journal, prior)
+    if prior:
+        reopen_journal(journal, prior)
     deadline()
 
     with DeviceMemory(a100_memory) as memory:
@@ -174,8 +175,31 @@ def train(args):
 
         step_fn = jax.jit(step_fn, donate_argnums=(0, 1))
         root_rng = jax.random.key(SEED)
+        (val_obs, val_action), val_ep, val_frame = batch(
+            args.dataset, split["validation"], 0, SEED, convert, training=False
+        )
+
+        def held_out(params):
+            started = time.monotonic()
+            loss = float(validation(params, root_rng, val_obs, val_action))
+            require(math.isfinite(loss), "Non-finite held-out loss")
+            return {
+                "validation_loss": loss,
+                "validation_episode": val_ep,
+                "validation_frame": val_frame,
+                "validation_seconds": time.monotonic() - started,
+            }
+
+        def record(log, row):
+            log.write(json_bytes(row))
+            log.flush()
+            os.fsync(log.fileno())
+
         checkpoint_seconds = []
-        with journal.open("ab") as log:
+        with journal.open("ab" if prior else "wb") as log:
+            if not prior:
+                deadline()
+                record(log, {"step": 0, **held_out(parameters)})
             for step in range(prior + 1, args.steps + 1):
                 deadline()
                 started = time.monotonic()
@@ -202,17 +226,8 @@ def train(args):
                 }
                 checkpoint = step % CHECKPOINT_EVERY == 0 or step == args.steps
                 if checkpoint:
-                    (val_obs, val_action), val_ep, val_frame = batch(
-                        args.dataset, split["validation"], 0, SEED, convert, training=False
-                    )
-                    val = float(validation(parameters, root_rng, val_obs, val_action))
-                    require(math.isfinite(val), "Non-finite held-out loss")
-                    row.update(
-                        validation_loss=val, validation_episode=val_ep, validation_frame=val_frame
-                    )
-                log.write(json_bytes(row))
-                log.flush()
-                os.fsync(log.fileno())
+                    row.update(held_out(parameters))
+                record(log, row)
                 if checkpoint:
                     started_save = time.monotonic()
                     save_step(

@@ -117,12 +117,13 @@ def formal_summary(project, steps):
         folder = project / "checkpoints/phase3" / arm
         records = [json.loads(line) for line in (folder / "steps.jsonl").read_text().splitlines()]
         require(
-            [r["step"] for r in records] == list(range(1, steps + 1)),
+            [r["step"] for r in records] == list(range(steps + 1)),
             "Incomplete training trajectory",
         )
         training = json.loads((folder / f"trained-{steps}.json").read_text())
         first = json.loads((folder / "trained-10.json").read_text())
-        hot = [row["step_seconds"] for row in records if not row["process_first_step"]]
+        updates = records[1:]
+        hot = [row["step_seconds"] for row in updates if not row["process_first_step"]]
         result[arm] = {
             "training": training,
             "loss_curve": records,
@@ -131,10 +132,10 @@ def formal_summary(project, steps):
             "peak_observed_vram_mb": max(
                 training["peak_vram_mb"],
                 first["peak_vram_mb"],
-                *(row["vram_mb"] for row in records),
+                *(row["vram_mb"] for row in updates),
             ),
         }
-        axes[0].plot([r["step"] for r in records], [r["loss"] for r in records], label=arm)
+        axes[0].plot([r["step"] for r in updates], [r["loss"] for r in updates], label=arm)
         val = [r for r in records if "validation_loss" in r]
         axes[1].plot([r["step"] for r in val], [r["validation_loss"] for r in val], "o-", label=arm)
     for axis, title in zip(axes, ("Training loss", "Held-out training-task loss")):

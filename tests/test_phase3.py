@@ -128,11 +128,13 @@ def test_peft_scope_is_explicit_and_frozen_vision_for_both_arms():
 
 def test_checkpoint_integrity_and_rollback_of_uncommitted_journal(tmp_path):
     journal = tmp_path / "steps.jsonl"
-    write_lines(journal, [{"step": i, "loss": 0.3} for i in range(1, 4)])
+    write_lines(journal, [{"step": 0, "validation_loss": 0.4}])
+    with journal.open("a") as stream:
+        stream.writelines(json.dumps({"step": i, "loss": 0.3}) + "\n" for i in range(1, 4))
     with journal.open("ab") as stream:
         stream.write(b'{"step":4')
     reopen_journal(journal, 2)
-    assert [json.loads(row)["step"] for row in journal.read_text().splitlines()] == [1, 2]
+    assert [json.loads(row)["step"] for row in journal.read_text().splitlines()] == [0, 1, 2]
     source = tmp_path / "sample.npz"
     source.write_bytes(b"small controlled checkpoint")
     dest = tmp_path / "arm" / "2" / "params.npz"
@@ -159,11 +161,11 @@ def test_paired_ood_comparison_rejects_mismatched_perturbations():
 def test_phase3_staged_budget_and_clean_notebook(monkeypatch):
     monkeypatch.syspath_prepend(str(REPO / "scripts"))
     budget = import_module("phase3_budget")
-    settings = {"rate": 10.0, "minutes": 30.0, "phase3_meter_used_cu": 7.0}
+    settings = {"rate": 13.50, "minutes": 30.0, "phase3_meter_used_cu": 6.5}
     prior, rate, seconds = budget.reserve("train_smoke", settings, 6.0)
-    assert prior == 7 and budget.cu(seconds, rate) == pytest.approx(1)
+    assert prior == 6.5 and budget.cu(seconds, rate) == pytest.approx(1.5)
     with pytest.raises(ValueError, match="hourly rate"):
-        budget.reserve("train_smoke", {**settings, "rate": 10.01}, 0)
+        budget.reserve("train_smoke", {**settings, "rate": 13.51}, 0)
     with pytest.raises(ValueError, match="teardown"):
         budget.reserve("train_smoke", settings, 7.5)
     source = json.loads((REPO / "notebooks/03_phase3_ood_peft.ipynb").read_text())
@@ -174,3 +176,42 @@ def test_phase3_staged_budget_and_clean_notebook(monkeypatch):
     assert len([cell for cell in code if "_APPROVED = False" in "".join(cell["source"])]) == len(
         budget.STAGES
     )
+
+
+def test_phase3_smoke_uses_fixed_validation_and_projects_at_live_a100_rate(monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    budget = import_module("phase3_budget")
+    controller = import_module("phase3_colab")
+    validation = {
+        "validation_loss": 0.5,
+        "validation_episode": 42,
+        "validation_frame": 15,
+        "validation_seconds": 2.0,
+    }
+    rows = [{"step": 0, **validation}]
+    rows.extend(
+        {"step": step, "step_seconds": 1.0, "loss": 0.2, "grad_norm": 0.1} for step in range(1, 11)
+    )
+    rows[-1].update({**validation, "validation_loss": 0.4})
+    journals = {arm: [row.copy() for row in rows] for arm in controller.ARMS}
+    for arm in controller.smoke_metrics(journals).values():
+        assert arm["validation_loss_step_0"] == 0.5
+        assert arm["validation_loss_step_10"] == 0.4
+    receipt = {
+        "verification_seconds": 5,
+        "load_seconds": 10,
+        "reload_seconds": 15,
+        "checkpoint_seconds": [10],
+    }
+    projection = budget.projection(
+        7.55,
+        {"rate": 2.73, "elapsed_seconds": 1800},
+        13.50,
+        60,
+        dict.fromkeys(controller.ARMS, receipt),
+        journals,
+    )
+    assert [row["optimizer_steps_per_arm"] for row in projection["estimates"]] == [200, 100, 50]
+    journals["expert_only"][-1]["validation_frame"] = 16
+    with pytest.raises(ValueError, match="same fixed held-out sample"):
+        controller.smoke_metrics(journals)

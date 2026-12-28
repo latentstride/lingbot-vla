@@ -116,7 +116,7 @@ def reopen_journal(path, step):
             if entry["step"] <= step:
                 written.append(entry)
         require(
-            [entry["step"] for entry in written] == list(range(1, step + 1)),
+            [entry["step"] for entry in written] == list(range(step + 1)),
             "Checkpoint needs a complete committed training journal",
         )
         atomic_write(path, b"".join(json_bytes(row) for row in written))

@@ -22,6 +22,7 @@ from phase1_colab import (
     file_hash,
     system_preflight,
 )
+from phase2_budget import finite
 from phase2_cache import (
     VLADROP_PATH,
     isolated_env,
@@ -319,6 +320,32 @@ def a100_inventory():
     return name, int(total) * 1.048576, int(used) * 1.048576
 
 
+def smoke_metrics(journals):
+    metrics = {}
+    samples = set()
+    for arm, rows in journals.items():
+        if [row["step"] for row in rows] != list(range(11)):
+            raise ValueError("Both smoke arms require step 0 and 10 optimizer records")
+        for row in (rows[0], rows[-1]):
+            samples.add((row["validation_episode"], row["validation_frame"]))
+            if not finite(row["validation_loss"]):
+                raise ValueError("The fixed held-out loss must be finite")
+        for row in rows[1:]:
+            if not all(finite(row[key]) for key in ("loss", "grad_norm", "step_seconds")):
+                raise ValueError("Smoke loss, gradient norm and step time must be finite")
+        metrics[arm] = {
+            "validation_episode": rows[0]["validation_episode"],
+            "validation_frame": rows[0]["validation_frame"],
+            "validation_loss_step_0": rows[0]["validation_loss"],
+            "validation_loss_step_10": rows[-1]["validation_loss"],
+            "cold_step_seconds": rows[1]["step_seconds"],
+            "hot_mean_step_seconds": sum(row["step_seconds"] for row in rows[2:]) / 9,
+        }
+    if len(samples) != 1:
+        raise ValueError("Smoke arms must validate on the same fixed held-out sample")
+    return metrics
+
+
 def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
     drive_free = 110_000_000_000 if stage == "train_formal" else 30_000_000_000
     if (
@@ -387,6 +414,7 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
         "arms": arms,
         "gpu": name,
         "capacity_mb": capacity,
+        "rate_cu_per_hour": receipt["rate"],
         "release_mb": memory,
         "training_setup_seconds": setup_seconds,
     }
@@ -403,6 +431,7 @@ def train_arms(repo, project, work, deadline, stage, settings, receipt, steps):
         )
         result.update(projection(guarded, l4, receipt["rate"], setup_seconds, arms, journals))
         result.update(
+            smoke_metrics=smoke_metrics(journals),
             dataset_sha256=file_hash(project / DATA / "dataset_ready.json"),
             ood_sha256=file_hash(repo / "configs/eval/spatial_ood.yaml"),
             baseline_sha256=file_hash(report / "baseline_pi05.json"),
