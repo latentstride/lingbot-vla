@@ -42,7 +42,7 @@ FORBIDDEN_SUFFIXES = {
     ".zip",
     ".gz",
 }
-LOCAL_ROOTS = {"data", "artifacts", "runs", "checkpoints", "outputs"}
+LOCAL_ROOTS = {"data", "artifacts", "runs", "checkpoints", "outputs", "local_notes"}
 SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
     re.compile(

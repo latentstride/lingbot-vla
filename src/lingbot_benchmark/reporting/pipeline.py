@@ -44,16 +44,13 @@ def generate(drive_root, repo_root, *, ffmpeg="ffmpeg", check=False):
     metrics["demos"] = [demo for demo, _ in clips]
     metrics["sources"] = inputs.sources
     assets = repo_root / ASSETS
-    documents = {
-        repo_root / "README.md": readme_results(metrics),
-    }
-    generated = {
-        path: with_generated_section(path.read_text(encoding="utf-8"), content).encode("utf-8")
-        for path, content in documents.items()
-    }
-    for path, content in generated.items():
-        placeholder = re.search(rb"\bTBD\b|pending\s+A100", content, flags=re.IGNORECASE)
-        require(placeholder is None, f"Unresolved report placeholder in {path.name}")
+    readme = repo_root / "README.md"
+    previous_readme = readme.read_bytes()
+    generated_readme = with_generated_section(
+        previous_readme.decode("utf-8"), readme_results(metrics)
+    ).encode("utf-8")
+    placeholder = re.search(rb"\bTBD\b|pending\s+A100", generated_readme, flags=re.IGNORECASE)
+    require(placeholder is None, f"Unresolved report placeholder in {readme.name}")
     expected = {
         f"{stem}.{extension}"
         for stem in (*FIGURE_NAMES, TRAINING_FIGURE)
@@ -67,8 +64,7 @@ def generate(drive_root, repo_root, *, ffmpeg="ffmpeg", check=False):
             metrics["assets"] == json.loads(summary)["assets"], "Generated asset digest differs"
         )
         require(summary == _metrics_bytes(metrics), "Metrics JSON differs from Drive inputs")
-        for path, data in generated.items():
-            require(path.read_bytes() == data, f"{path.name} differs from Drive inputs")
+        require(previous_readme == generated_readme, f"{readme.name} differs from Drive inputs")
         require(
             not any((assets / name).exists() for name in stale), "Outdated Phase 3 chart remains"
         )
@@ -89,9 +85,8 @@ def generate(drive_root, repo_root, *, ffmpeg="ffmpeg", check=False):
         atomic_write(assets / SUMMARY, _metrics_bytes(metrics))
         for name in stale:
             (assets / name).unlink(missing_ok=True)
-        for path, data in generated.items():
-            if path.read_bytes() != data:
-                atomic_write(path, data)
+        if previous_readme != generated_readme:
+            atomic_write(readme, generated_readme)
     return metrics
 
 

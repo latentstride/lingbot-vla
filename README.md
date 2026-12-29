@@ -139,11 +139,11 @@ Phases 0–5 used **16.50 CU** against a planned cap of **73.00 CU**.
 uv run --locked python scripts/generate_phase5_artifacts.py --drive-root "$DRIVE_ROOT"
 ```
 
-命令读取 Drive 并写入本地 `docs/assets/` 与文档的自动生成段落。加 `--check` 可复核指标、文档以及输入和生成文件的 SHA-256。图表提供 SVG 与 300 dpi PNG，演示 GIF 由校验过的 MP4 转码并循环播放。
+命令读取 Drive 并写入本地 `docs/assets/` 与 README 的实测结果段落。加 `--check` 可复核指标、README 结果以及输入和生成文件的 SHA-256。图表提供 SVG 与 300 dpi PNG，演示 GIF 由校验过的 MP4 转码并循环播放。
 
 Phase 5 使用完整的 Phase 3 正式产物，包括两臂的 `steps.jsonl`、最终 checkpoint 完成回执、全部配对评测日志、`training_formal.json`、`comparison.json` 和算力账本。生成和核验均在本机执行。
 
-Run the same command against the mounted Drive to rebuild the figures and result sections locally. Use `--check` to verify the source and asset SHA-256 digests and the generated text.
+Run the same command against the mounted Drive to rebuild the assets and README results locally. Use `--check` to verify the source and asset SHA-256 digests and the generated results.
 
 **仅验证代码与协议。** CPU Mock 使用合成轨迹，可在本地练习实验工作流。
 

@@ -236,9 +236,8 @@ def logs(tmp_path):
             ],
         },
     )
-    (repo / "docs").mkdir(parents=True)
-    for path in (repo / "README.md",):
-        path.write_text(f"# Synthetic fixture\n\n{START}\n{END}\n", encoding="utf-8")
+    repo.mkdir()
+    (repo / "README.md").write_text(f"# Synthetic fixture\n\n{START}\n{END}\n", encoding="utf-8")
     return root, repo
 
 
@@ -389,6 +388,7 @@ def test_final_output_uses_verified_formal_evidence(logs, monkeypatch):
     measured = generate(root, repo)
     metrics = json.loads((assets / SUMMARY).read_bytes())
     assert metrics == measured
+    assert {"active_sessions", "start_balance_cu", "final_balance_cu"}.isdisjoint(metrics["budget"])
     assert metrics["phase3"]["status"] == "complete"
     phase3 = metrics["phase3"]
     assert phase3["training"]["gpu"] == "NVIDIA L4"
@@ -417,6 +417,11 @@ def test_final_output_uses_verified_formal_evidence(logs, monkeypatch):
     for name, sha256 in metrics["assets"].items():
         assert sha256 == digest((assets / name).read_bytes())
     assert generate(root, repo, check=True) == metrics
+    assert {path.relative_to(repo) for path in repo.rglob("*") if path.is_file()} == {
+        Path("README.md"),
+        ASSETS / SUMMARY,
+        *(ASSETS / name for name in metrics["assets"]),
+    }
 
     document = repo / "README.md"
     document.write_text(readme.replace("25/25 (100.0%)", "26/25 (104.0%)", 1), encoding="utf-8")
@@ -531,6 +536,7 @@ def test_index_guard_limits_public_binary_exceptions():
     assert scan(chart, image + b"trailing payload")
     assert scan(clip, _animated_bytes()) == []
     assert scan(clip, _animated_bytes(comment=b"arbitrary comment"))
+    assert scan("local_notes/private.md", b"notes") == ["forbidden credential or artifact path"]
     info = PngImagePlugin.PngInfo()
     info.add_text("comment", "arbitrary comment")
     png = BytesIO()
